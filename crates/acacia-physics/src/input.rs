@@ -1,7 +1,7 @@
 //! Client intent and its translation into bedsim's per-tick input flags (`applyInput`).
 
 use crate::constants::*;
-use crate::math::{clamp, wrap_degrees};
+use crate::math::{Rules, clamp, wrap_degrees};
 use crate::sim::{Sim, effective_air_speed};
 use crate::state::PlayerState;
 use crate::world::WorldView;
@@ -114,13 +114,16 @@ impl Input {
         let swim = self.swim || if st.swimming { keep_swim } else { wanted && eyes_in_water };
         // While swimming, the sprint ends only with the swim's input or out of water (with StopSwimming).
         let keeps = if st.swimming { in_water && (self.sprint && !hungry || !stand_fits) } else { sprinting };
-        let starts = !st.sprinting && wanted;
+        // The client starts a sprint into a wall and stops it on the same tick (StartSprinting and StopSprinting on
+        // every tick it runs into the wall); BDS's start waits for the wall to clear.
+        let stalls = st.rules == Rules::Client && st.sprint_movement_blocked && self.sprint && enough;
+        let starts = !st.sprinting && (wanted || stalls);
         Frame {
             move_vector: self.move_vector,
             pitch: self.pitch,
             yaw: self.yaw,
             start_sprinting: starts,
-            stop_sprinting: if st.sprinting { !keeps } else { starts && jump_in_water },
+            stop_sprinting: if st.sprinting { !keeps } else { starts && (jump_in_water || stalls) },
             sprint_down: self.sprint,
             start_sneaking: sneak && !st.sneaking,
             stop_sneaking: !sneak && st.sneaking,

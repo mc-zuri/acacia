@@ -417,3 +417,22 @@ fn the_clients_levitation() {
     tick(&mut st, &IDLE, &w);
     assert_eq!(st.vel[1].to_bits(), 0.063_863_63f32.to_bits());
 }
+
+/// Running into a wall with the sprint key held, the client starts its sprint and stops it on the same tick, every
+/// tick (recorded: StartSprinting and StopSprinting each tick); BDS's rule starts none.
+#[test]
+fn the_clients_sprint_into_a_wall_starts_and_stops() {
+    for (rules, cancelled) in [(acacia_physics::Rules::Client, true), (acacia_physics::Rules::LinuxBds, false)] {
+        let mut w = flat();
+        w.fill(Some(TestBlock::Stone), [-2, 0, 2], [2, 1, 2]);
+        let mut st = standing(&w);
+        st.rules = rules;
+        for _ in 0..8 {
+            tick(&mut st, &SPRINT, &w);
+        }
+        assert!(st.pos[2] > 1.69, "at the wall: {:?}", st.pos);
+        tick(&mut st, &SPRINT, &w);
+        assert!(!st.sprinting);
+        assert_eq!(st.sprint_start_cancelled, cancelled, "{rules:?}");
+    }
+}
