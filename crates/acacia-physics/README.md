@@ -102,7 +102,8 @@ mismatches there; `tests/bedsim_diff.rs` lists the bedsim scenarios that diverge
     movement attribute sets it to whether the server's value is boosted;
   - ends a swimmer's sprint only out of water: a swim the released key ends stops its sprint a tick later;
   - moves nothing on the first tick of a rebuilt box (a dismount, `PlayerState::skip_move`): the land's gravity
-    only, no collision.
+    only, no collision;
+  - steers a horse with its own lerp and wraps, and pitches it to half the rider's pitch wrapped.
 - Corrections (`correction.rs`): BDS keeps its box and never rebuilds it from the position, so after a
   correction of an ulp or so the corrected centre does not say where its faces are, and rebuilding ours from it
   starts a run of ±1-ulp corrections. `PlayerState::apply_small_correction` keeps the faces that, moved by our

@@ -763,3 +763,17 @@ fn a_rebuilt_box_moves_nothing_on_its_first_tick() {
     let out = tick(&mut st, &IDLE, &w);
     assert_eq!((out.position[1], out.delta[1], out.vertical_collision), (0.0, -0.0784, true));
 }
+
+/// The client steers a horse toward its rider's yaw with its own lerp and wrap, and pitches it to half the rider's
+/// pitch wrapped (recorded: 14.933838 for a rider at 29.867691, where the plain
+/// half is 14.9338455).
+#[test]
+fn the_clients_horse_steer() {
+    let w = flat();
+    let mut horse = acacia_physics::horse([0.5, 0.0, 0.5], 0.0, 0.1125);
+    horse.rules = acacia_physics::Rules::Client;
+    let mut jump = acacia_physics::HorseJump::new(0.7);
+    let rider = acacia_physics::RiderInput { move_vector: [0.0, 0.0], yaw: -0.005_508_423, pitch: 29.867_691, jump: false };
+    acacia_physics::horse_tick(&mut horse, &mut jump, &rider, &w);
+    assert_eq!(horse.pitch, 14.933_838);
+}

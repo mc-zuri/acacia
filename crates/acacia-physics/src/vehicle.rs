@@ -94,10 +94,20 @@ impl HorseJump {
 pub fn horse_tick<W: WorldView + ?Sized>(st: &mut PlayerState, jump: &mut HorseJump, rider: &RiderInput, world: &W) -> TickOutput {
     let gap = wrap_degrees(rider.yaw - st.yaw);
     let rate = 0.7 * (0.18f32).max((45.0 - gap.abs().min(45.0)) / 90.0);
+    // The client's steer, in its f32 order: the yaw lerped toward the rider's by the rate, the lerp's difference and
+    // the result wrapped as its wrapDegrees does (recorded: the plain form puts x an ulp apart).
+    let client_yaw = {
+        let wrap = client_wrap;
+        let wide = wrap(rider.yaw - st.yaw).abs();
+        let t = (0.18f32).max((45.0 - wide.min(45.0)) / 90.0) * 0.7;
+        let w = ((rider.yaw - st.yaw) + 180.0) % 360.0;
+        let w = if w < 0.0 { w + 360.0 } else { w };
+        wrap((w + -180.0) * t + st.yaw)
+    };
     // Two keys held share the vector's length before strafing is halved (W+D, strict BDS 2026-10-09).
     let length = rider.move_vector[0].hypot(rider.move_vector[1]).max(1.0);
     let [strafe, forward] = rider.move_vector.map(|key| key / length);
-    let yaw = st.yaw + gap * rate;
+    let yaw = if st.rules == crate::math::Rules::Client { client_yaw } else { st.yaw + gap * rate };
     jump.charge(rider.jump);
     let leaps = jump.pending > 0.0 && st.on_ground;
     if leaps {
@@ -111,7 +121,8 @@ pub fn horse_tick<W: WorldView + ?Sized>(st: &mut PlayerState, jump: &mut HorseJ
     let input = Input {
         move_vector: [strafe * 0.5, if forward > 0.0 { forward } else { forward * 0.25 }],
         yaw,
-        pitch: rider.pitch * 0.5,
+        // (the client wraps half the rider's pitch, which rounds: 14.933838 for 14.9338455)
+        pitch: if st.rules == crate::math::Rules::Client { client_wrap(rider.pitch * 0.5) } else { rider.pitch * 0.5 },
         jump: leaps,
         ..Input::default()
     };
@@ -121,6 +132,12 @@ pub fn horse_tick<W: WorldView + ?Sized>(st: &mut PlayerState, jump: &mut HorseJ
         jump.pending = 0.0;
     }
     out
+}
+
+/// The client's wrapDegrees, in its f32 order.
+fn client_wrap(v: f32) -> f32 {
+    let w = (v + 180.0) % 360.0;
+    (if w < 0.0 { w + 360.0 } else { w }) + -180.0
 }
 
 fn wrap_degrees(a: f32) -> f32 {
