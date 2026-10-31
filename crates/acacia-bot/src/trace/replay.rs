@@ -8,7 +8,7 @@ use acacia_client::proto::Packet;
 use acacia_physics::Vec3;
 
 use super::Event;
-use crate::movement::{Controls, Movement, EYE_HEIGHT};
+use crate::movement::{Controls, Movement, Rules, EYE_HEIGHT};
 use crate::state::GameState;
 use crate::world::{PhysicsWorld, SharedWorlds, WorldTracker};
 
@@ -108,19 +108,18 @@ impl Report {
 /// to the recorded position and velocity after every diverging tick, so each divergence is reported
 /// once instead of cascading (use for traces of real clients).
 pub fn replay(events: &[Event], tolerance: f32, resync: bool) -> Report {
-    replay_with(events, tolerance, resync, acacia_physics::Trig::LinuxBds)
+    replay_with(events, tolerance, resync, Rules::LinuxBds)
 }
 
-/// [`replay`] with the movement's sine and cosine `trig`'s: [`acacia_physics::Trig::Client`] for a recording of
-/// the vanilla Windows client.
-pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, trig: acacia_physics::Trig) -> Report {
+/// [`replay`] following `rules`: [`Rules::Client`] for a recording of the vanilla Windows client.
+pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules) -> Report {
     let mut state = GameState::default();
     let mut world = WorldTracker::new("replay".into(), SharedWorlds::new());
     // The recording client held every blob it was sent; later sections name them by id only.
     let blobs = Arc::new(MemoryBlobStore::with_payloads());
     world.set_blob_store(blobs.clone());
     let mut movement = Movement::new();
-    movement.trig = trig;
+    movement.rules = rules;
     // Our eye position and velocity per input tick.
     let mut ours: HashMap<u64, (Vec3, Vec3)> = HashMap::new();
     let mut sent: HashMap<u64, (Vec3, Vec3)> = HashMap::new();

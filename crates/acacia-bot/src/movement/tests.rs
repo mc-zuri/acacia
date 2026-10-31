@@ -245,3 +245,48 @@ fn only_touch_input_reports_the_diagonal_flags() {
         assert_eq!(p.input_mode, mode);
     }
 }
+
+/// Following the client, a teleport is installed on the next tick whatever tick the server stamped it with: that
+/// tick reports it handled with delta 0 and the collision flags of the move before, and a correction stamped before
+/// it is refused (recorded client inputs: every teleport; a correction for the tick
+/// before its teleport).
+#[test]
+fn the_clients_teleport_holds_its_tick_and_refuses_older_corrections() {
+    use acacia_client::proto::packets::{MovePlayer, MovePlayerMode, MovePlayerTeleport, MovePlayerTeleportCause};
+    use acacia_client::proto::types::InputData;
+    use acacia_physics::test_world::{TestBlock, TestWorld};
+    let mut world = TestWorld::new();
+    world.fill(Some(TestBlock::Stone), [-5, 63, -5], [5, 63, 20]);
+    let mut m = Movement::new();
+    m.rules = Rules::Client;
+    m.start([0.5, 64.0, 0.5], 0.0, 0.0);
+    let mut last = 0;
+    for _ in 0..5 {
+        last = m.tick(&world).unwrap().tick;
+    }
+    let teleport = MovePlayer {
+        runtime_id: ME.runtime_entity_id as u32,
+        position: Vec3f { x: 0.5, y: 64.0 + EYE_HEIGHT, z: 9.5 },
+        pitch: 0.0,
+        yaw: 0.0,
+        head_yaw: 0.0,
+        mode: MovePlayerMode::Teleport,
+        on_ground: true,
+        ridden_runtime_id: 0,
+        teleport: Some(MovePlayerTeleport { cause: MovePlayerTeleportCause::UnknownValue, source_entity_type: acacia_client::proto::types::LegacyEntityType::from_raw(0) }),
+        tick: last - 2,
+    };
+    m.apply(&raw(&teleport), &ME).unwrap();
+    let late = CorrectPlayerMovePrediction { tick: last - 1, ..match correction(CorrectPlayerMovePredictionPredictionType::Player, 70.0).decode() {
+        Ok(c) => c,
+        Err(e) => panic!("{e}"),
+    } };
+    m.apply(&raw(&late), &ME).unwrap();
+    let input = m.tick(&world).unwrap();
+    assert!(input.input_data.contains(&InputData::HandledTeleport));
+    assert!(input.input_data.contains(&InputData::VerticalCollision), "the move before stood on the floor");
+    assert_eq!((input.delta.x, input.delta.y, input.delta.z), (0.0, 0.0, 0.0));
+    assert_eq!((input.position.y, input.position.z), (64.0 + EYE_HEIGHT, 9.5));
+    let next = m.tick(&world).unwrap();
+    assert_eq!((next.position.y, next.position.z), (64.0 + EYE_HEIGHT, 9.5), "the older correction is refused");
+}

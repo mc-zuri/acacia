@@ -94,6 +94,15 @@ impl History {
         self.pending = Some((tick, correction));
     }
 
+    /// A teleport installed on input tick `tick`: the ticks before it can no longer be simulated again, and a
+    /// correction or knockback stamped for one of them is refused (vanilla client: the teleport restarts its history).
+    pub(super) fn teleport(&mut self, tick: u64) {
+        self.entries.clear();
+        self.pending = None;
+        self.knocked = None;
+        self.newest = self.newest.max(tick);
+    }
+
     /// Feet position simulated at the end of `tick`, while kept.
     pub(super) fn position_at(&self, tick: u64) -> Option<Vec3> {
         self.entries.iter().find(|e| e.tick == tick).map(|e| e.after.pos)

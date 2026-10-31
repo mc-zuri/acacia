@@ -77,9 +77,8 @@ pub struct Movement {
     last_setback: Option<u64>,
     /// Live bots only: sims, tests and replays send `controls` rotations exactly.
     pub(crate) rotation_noise: Option<RotationNoise>,
-    /// Whose sine and cosine the simulation takes: Linux BDS's by default, the vanilla client's to replay its
-    /// recordings.
-    pub trig: physics::Trig,
+    /// Whose rules the movement follows where the vanilla client and strict Linux BDS differ.
+    pub rules: Rules,
     /// The input scheme `PlayerAuthInput` reports: Touch, the platform online logins claim; a replay of a keyboard
     /// client's recording takes `Mouse`.
     pub input_mode: PlayerAuthInputInputMode,
@@ -120,7 +119,7 @@ impl Movement {
             seen_solids: Vec::new(),
             last_setback: None,
             rotation_noise: None,
-            trig: physics::Trig::default(),
+            rules: Rules::default(),
             input_mode: PlayerAuthInputInputMode::Touch,
             still_ticks: 0,
         }
@@ -248,6 +247,26 @@ impl Movement {
         tracing::trace!(tick = self.tick, forward = c.forward, sprint = c.sprint, sprinting = st.sprinting, swimming = st.swimming, speed = st.movement_speed, freeze = st.freeze, yaw = c.yaw, pitch = c.pitch,
             pos = ?out.position, delta = ?out.delta, teleported = out.teleported, flags = ?packet.input_data, "auth input");
         Some(packet)
+    }
+}
+
+/// Whose rules the movement follows where the vanilla client and strict Linux BDS differ.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rules {
+    /// Predict what strict Linux BDS computes, which corrects a position an ulp off: where the bot plays.
+    #[default]
+    LinuxBds,
+    /// Do as the vanilla Windows client does (1.26.20 and later), to reproduce its recordings: its sine and cosine
+    /// ([`physics::Trig::Client`]) and its handling of a teleport.
+    Client,
+}
+
+impl Rules {
+    pub fn trig(self) -> physics::Trig {
+        match self {
+            Rules::LinuxBds => physics::Trig::LinuxBds,
+            Rules::Client => physics::Trig::Client,
+        }
     }
 }
 

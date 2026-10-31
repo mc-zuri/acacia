@@ -11,7 +11,7 @@ use acacia_physics::constants::FREEZE_SPEED_MODIFIER;
 use acacia_physics::Vec3;
 
 use super::rewind::Correction;
-use super::{Movement, VehicleCorrection, EYE_HEIGHT, SETBACK};
+use super::{Movement, Rules, VehicleCorrection, EYE_HEIGHT, SETBACK};
 use crate::state::Me;
 
 /// `Respawn` state carrying the position the player respawns at.
@@ -95,7 +95,16 @@ impl Movement {
                     // BDS holds the player at the target through tick T+1 and simulates on from T+2
                     // (docs/DESIGN.md "Movement vs the servers"); Geyser stamps no tick, and Boar
                     // holds the player still on the acknowledging tick.
-                    if m.tick == 0 || m.tick >= self.tick {
+                    if self.rules == Rules::Client {
+                        // The vanilla client installs a teleport on its next tick, whatever tick the server
+                        // stamped: that tick skips the travel and the move (delta 0, the collision flags of the move
+                        // before) and starts the history over, so a correction stamped before it is refused
+                        // (recorded client inputs: every teleport
+                        // reports delta 0). BDS places a stamped teleport as below (trace_regression).
+                        st.queue_teleport(feet);
+                        self.history.teleport(self.tick + 1);
+                        self.current_on_landing = true;
+                    } else if m.tick == 0 || m.tick >= self.tick {
                         st.queue_teleport(feet);
                         // Boar makes a teleported player airborne until it lands again; BDS keeps on_ground.
                         if m.tick == 0 {
