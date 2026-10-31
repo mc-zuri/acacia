@@ -139,3 +139,58 @@ fn input_flags_go_out_in_the_clients_order() {
         assert!(ids.len() > 2 && ids.is_sorted(), "{ids:?}");
     }
 }
+
+fn move_player(mode: acacia_client::proto::packets::MovePlayerMode, z: f32) -> RawPacket {
+    use acacia_client::proto::packets::{MovePlayer, MovePlayerMode, MovePlayerTeleport, MovePlayerTeleportCause};
+    let teleport = (mode == MovePlayerMode::Teleport).then(|| MovePlayerTeleport { cause: MovePlayerTeleportCause::UnknownValue, source_entity_type: acacia_client::proto::types::LegacyEntityType::from_raw(0) });
+    raw(&MovePlayer {
+        runtime_id: ME.runtime_entity_id as u32,
+        position: Vec3f { x: 0.5, y: 64.0 + EYE_HEIGHT, z },
+        pitch: 10.0,
+        yaw: 90.0,
+        head_yaw: 90.0,
+        mode,
+        on_ground: true,
+        ridden_runtime_id: 0,
+        teleport,
+        tick: 0,
+    })
+}
+
+/// Only a teleport-mode MovePlayer is acknowledged (HandledTeleport): in every 1.26.51.1 recording of the client
+/// it acknowledges mode 2 and never the mode-1 moves of a dimension's loading.
+#[test]
+fn only_a_teleport_move_is_acknowledged() {
+    use acacia_client::proto::packets::MovePlayerMode;
+    use acacia_client::proto::types::InputData;
+    use acacia_physics::test_world::{TestBlock, TestWorld};
+    let mut world = TestWorld::new();
+    world.fill(Some(TestBlock::Stone), [-5, 63, -5], [5, 63, 20]);
+    for (mode, acked) in [(MovePlayerMode::Teleport, true), (MovePlayerMode::Reset, false), (MovePlayerMode::Normal, false)] {
+        // Before movement starts (a dimension loading) and while it runs.
+        let mut m = Movement::new();
+        m.apply(&move_player(mode, 5.5), &ME).unwrap();
+        m.start([0.5, 64.0, 5.5], 0.0, 0.0);
+        let first = m.tick(&world).unwrap();
+        assert_eq!(first.input_data.contains(&InputData::HandledTeleport), acked, "{mode:?} before the start");
+        m.apply(&move_player(mode, 9.5), &ME).unwrap();
+        let next = m.tick(&world).unwrap();
+        assert_eq!(next.input_data.contains(&InputData::HandledTeleport), acked, "{mode:?} while moving");
+        assert_eq!(next.position.z, 9.5, "{mode:?} places the player");
+    }
+}
+
+/// A rotation-mode MovePlayer turns the player and leaves it where it is.
+#[test]
+fn a_rotation_move_only_turns() {
+    use acacia_client::proto::packets::MovePlayerMode;
+    use acacia_physics::test_world::{TestBlock, TestWorld};
+    let mut world = TestWorld::new();
+    world.fill(Some(TestBlock::Stone), [-5, 63, -5], [5, 63, 20]);
+    let mut m = Movement::new();
+    m.start([0.5, 64.0, 0.5], 0.0, 0.0);
+    m.tick(&world);
+    m.apply(&move_player(MovePlayerMode::Rotation, 9.5), &ME).unwrap();
+    let input = m.tick(&world).unwrap();
+    assert_eq!((input.position.z, input.yaw, input.pitch), (0.5, 90.0, 10.0));
+}

@@ -1,7 +1,8 @@
 //! The server packets that steer the simulation: teleports, corrections, knockback, effects, attributes.
 
 use acacia_client::proto::packets::{
-    ChangeDimension, CorrectPlayerMovePrediction, CorrectPlayerMovePredictionPredictionType, MobEffect, MobEffectEventId, MovePlayer, MovementEffect, Respawn,
+    ChangeDimension, CorrectPlayerMovePrediction, CorrectPlayerMovePredictionPredictionType, MobEffect, MobEffectEventId, MovePlayer, MovePlayerMode,
+    MovementEffect, Respawn,
     SetEntityMotion, UpdateAttributes,
 };
 use acacia_client::proto::types::MovementEffectType;
@@ -66,14 +67,29 @@ impl Movement {
             return Ok(());
         }
         let Some(st) = &mut self.physics else {
-            // A teleport before movement starts still needs HandledTeleport, or BDS drops our inputs.
-            self.ack_teleport |= packet.id == MovePlayer::ID && u64::from(packet.decode::<MovePlayer>()?.runtime_id) == me.runtime_entity_id;
+            // A teleport before movement starts still needs HandledTeleport, or BDS drops our inputs. Only a
+            // teleport: the vanilla client acknowledges no other mode (every 1.26.51.1 recording of it:
+            // mode 2 always, mode 1 during a dimension's loading never).
+            if packet.id == MovePlayer::ID {
+                let m: MovePlayer = packet.decode()?;
+                self.ack_teleport |= u64::from(m.runtime_id) == me.runtime_entity_id && m.mode == MovePlayerMode::Teleport;
+            }
             return Ok(());
         };
         match packet.id {
             MovePlayer::ID => {
                 let m: MovePlayer = packet.decode()?;
-                if u64::from(m.runtime_id) == me.runtime_entity_id {
+                let mine = u64::from(m.runtime_id) == me.runtime_entity_id;
+                if mine && m.mode == MovePlayerMode::Rotation {
+                    (self.controls.yaw, self.controls.pitch) = (m.yaw, m.pitch);
+                } else if mine && m.mode != MovePlayerMode::Teleport {
+                    // A normal or reset move places the player where the server says without a teleport: no
+                    // HandledTeleport, the velocity kept (vanilla client).
+                    tracing::debug!(our_tick = self.tick, mode = ?m.mode, pos = ?feet(&m.position), "server move");
+                    let vel = st.vel;
+                    st.apply_correction(feet(&m.position), vel, m.on_ground);
+                    (self.controls.yaw, self.controls.pitch) = (m.yaw, m.pitch);
+                } else if mine {
                     tracing::debug!(our_tick = self.tick, server_tick = m.tick, mode = ?m.mode, pos = ?feet(&m.position), "teleport");
                     let feet = feet(&m.position);
                     // BDS holds the player at the target through tick T+1 and simulates on from T+2
