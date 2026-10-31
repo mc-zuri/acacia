@@ -123,3 +123,17 @@ fn a_held_jump_climbs_a_ladder_in_water() {
         last = out.position[1];
     }
 }
+
+/// A sprint-jump from the ground into a ladder's cell climbs instead of jumping: no StartJumping, no sprint
+/// boost along the facing, and the climb speed (the client: a held jump on a climbable
+/// takes the climb branch before the ground jump).
+#[test]
+fn a_held_jump_on_a_ladder_climbs_without_a_ground_jump() {
+    let mut w = flat();
+    w.fill(Some(TestBlock::Ladder), [0, 0, 0], [0, 4, 0]);
+    let mut st = standing(&w);
+    let out = tick(&mut st, &Input { jump: true, ..SPRINT }, &w);
+    assert!(!out.jumped, "no StartJumping");
+    // Pushing into the plate climbs at the climb speed after the move too.
+    assert_eq!(out.delta[1], 0.2);
+}

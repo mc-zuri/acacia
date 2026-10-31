@@ -121,11 +121,12 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
         attempt_knockback(st);
         move_relative(st, speed);
         let traversal = self.traversal(st);
-        // Scaffolding's climb replaces the jump outright, sprint boost included (BDS fuzz).
-        if traversal != Traversal::Scaffolding {
+        let inside = self.w.block(block_pos(st.pos));
+        // Scaffolding's climb replaces the jump outright, sprint boost included (BDS fuzz); so does a ladder's or
+        // vine's held jump (vanilla client: it climbs with no ground jump, StartJumping or sprint boost).
+        if traversal != Traversal::Scaffolding && !(inside.climbable && st.effective_jumping) {
             self.attempt_jump(st);
         }
-        let inside = self.w.block(block_pos(st.pos));
         let scaffold_descend = apply_ascendable_movement(st, traversal);
 
         let near_climbable = inside.climbable;
