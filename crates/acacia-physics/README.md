@@ -69,11 +69,14 @@ mismatches there; `tests/bedsim_diff.rs` lists the bedsim scenarios that diverge
   `x*cos - z*sin`, `x*sin + z*cos` (docs/DESIGN.md "Off-axis ulp corrections").
 - No velocity is zeroed for being under 1e-8 at the start of a tick (bedsim does), and an axis the move's sweep
   left alone keeps the velocity asked: a stopped axis keeps its -0, as the vanilla client reports it.
-- `PlayerState::trig` picks whose `sinf`/`cosf` the table and the walk take: `Trig::LinuxBds` (above, the
-  default) or `Trig::Client`, the vanilla Windows client's since 1.26.20 (AMD win-libm's FMA3 routines,
-  `client_sincos.rs`; its table differs from glibc's in 872 entries), whose sprint jump also reads the boost's
-  sine at the index of the degrees, `yaw * 182.04443`. acacia-bot replays client recordings with it
-  (`trace::replay_with`).
+- `PlayerState::rules` says whose rules to follow where the vanilla client and strict Linux BDS differ:
+  `Rules::LinuxBds` (the default, where the bot plays) or `Rules::Client`, the vanilla Windows client's since
+  1.26.20, which acacia-bot replays its recordings with (`trace::replay_with`). The client:
+  - takes its `sinf`/`cosf` from AMD win-libm's FMA3 routines (`client_sincos.rs`, `Trig::Client`; its table
+    differs from glibc's in 872 entries), and reads the sprint jump's sine at the index of the degrees,
+    `yaw * 182.04443`;
+  - bounces on slime with the speed the tick started with, correcting that tick's gravity as on a bed, and adds
+    the restitution to x and z (a -0 turns +0).
 - Corrections (`correction.rs`): BDS keeps its box and never rebuilds it from the position, so after a
   correction of an ulp or so the corrected centre does not say where its faces are, and rebuilding ours from it
   starts a run of ±1-ulp corrections. `PlayerState::apply_small_correction` keeps the faces that, moved by our

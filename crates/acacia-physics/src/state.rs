@@ -84,8 +84,8 @@ pub struct PlayerState {
 
     pub knockback: Option<Vec3>,
     pub pending_teleport: Option<Vec3>,
-    /// Whose sine and cosine the movement takes (Linux BDS's or the vanilla client's).
-    pub trig: crate::math::Trig,
+    /// Whose rules the movement follows where the vanilla client and strict Linux BDS differ.
+    pub rules: crate::math::Rules,
 
     pub sprinting: bool,
     /// A sprint started and was cancelled on the last tick (both StartSprinting and StopSprinting are sent).
@@ -140,7 +140,7 @@ pub struct PlayerState {
     pub(crate) was_sprint_movement_blocked: bool,
     pub(crate) jumped: bool,
     /// A bed landing of this tick: the vertical speed the tick started with and the distance it fell.
-    pub(crate) bed_bounce: Option<(f32, f32)>,
+    pub(crate) bounce: Option<(f32, f32)>,
     pub(crate) shape: Option<CollisionShape>,
 }
 
@@ -182,7 +182,7 @@ impl PlayerState {
             knockback: None,
             food: 20.0,
             pending_teleport: None,
-            trig: crate::math::Trig::default(),
+            rules: crate::math::Rules::default(),
             sprinting: false,
             sprint_start_cancelled: false,
             pressing_sprint: false,
@@ -221,7 +221,7 @@ impl PlayerState {
             sprint_movement_blocked: false,
             was_sprint_movement_blocked: false,
             jumped: false,
-            bed_bounce: None,
+            bounce: None,
             shape: None,
         }
     }

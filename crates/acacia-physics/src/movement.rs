@@ -181,8 +181,8 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
 
         let mut v = st.vel;
         if !scaffold_descend {
-            if let Some(bounce) = st.bed_bounce {
-                v[1] = bed_bounce_gravity(st.gravity, bounce, v[1]) * NORMAL_GRAVITY_MULTIPLIER;
+            if let Some(bounce) = st.bounce {
+                v[1] = bounce_gravity(st.gravity, bounce, v[1]) * NORMAL_GRAVITY_MULTIPLIER;
             } else if let Some(amp) = st.effects.levitation {
                 let lev = LEVITATION_GRAVITY_MULTIPLIER * (amp + 1) as f32;
                 // The 0.98 applies here too (BDS, as Java; a steady climb is 0.04537, not bedsim's 0.05).
@@ -252,7 +252,7 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
         if inside.honey || below.honey {
             height *= 0.6;
         }
-        let v = jump_impulse(st.vel, height, st.yaw, st.sprinting, st.trig);
+        let v = jump_impulse(st.vel, height, st.yaw, st.sprinting, st.rules.trig());
         st.jump_delay = JUMP_DELAY_TICKS;
         st.set_vel(v);
         st.jumped = true;

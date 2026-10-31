@@ -2,7 +2,7 @@
 
 use crate::aabb::Aabb;
 use crate::constants::*;
-use crate::math::{PI32, Trig, Vec3};
+use crate::math::{PI32, Rules, Trig, Vec3};
 use crate::state::PlayerState;
 use crate::world::{BlockPhysics, Bounce};
 
@@ -16,7 +16,7 @@ pub(crate) fn move_relative(st: &mut PlayerState, speed: f32) {
         let ms = i[0] * force;
         // libm sinf/cosf, not the lookup table; op order as BDS and the client, see DESIGN.md "Off-axis ulp corrections".
         let yaw = st.yaw * (PI32 / 180.0);
-        let (sin, cos) = (st.trig.sinf(yaw), st.trig.cosf(yaw));
+        let (sin, cos) = (st.rules.trig().sinf(yaw), st.rules.trig().cosf(yaw));
         let mut v = st.vel;
         v[0] += ms * cos - mf * sin;
         v[2] += ms * sin + mf * cos;
@@ -95,6 +95,9 @@ pub(crate) fn walk_on_block(st: &mut PlayerState, under: &BlockPhysics, final_vy
 
 fn land_on_block(st: &mut PlayerState, old: Vec3, under: &BlockPhysics, gravity: f32) {
     let mut v = st.vel;
+    // A bounce stages the block's restitution, which the client adds to the whole velocity: x and z gain +0, which
+    // turns a -0 +0.
+    let mut restituted = false;
     v[1] = if old[1] >= 0.0 || st.pressing_sneak {
         0.0
     } else {
@@ -102,28 +105,35 @@ fn land_on_block(st: &mut PlayerState, old: Vec3, under: &BlockPhysics, gravity:
             // BDS `ComputeBlockRestitutionSystem`: no bounce below this downward speed, just above a standing
             // player's 0.0784 (a step down onto slime, a slow sink in water; on a bed too, vanilla client).
             Bounce::Slime | Bounce::Bed if -old[1] < MIN_BOUNCE_SPEED => 0.0,
-            Bounce::Slime => {
+            Bounce::Slime if st.rules == Rules::LinuxBds => {
                 // BDS bounces with the speed at impact, accelerated by the medium's gravity over the distance
                 // fallen this tick (st.vel holds the collided motion); bedsim uses the start-of-tick speed.
                 let impact = (old[1] * old[1] + 2.0 * gravity * -st.vel[1]).sqrt();
                 SLIME_BOUNCE_MULTIPLIER * -impact
             }
-            Bounce::Bed => {
+            bounce @ (Bounce::Slime | Bounce::Bed) => {
                 // The client bounces with the speed the tick started with; on land, the tick's gravity is then
-                // corrected for the part of the fall spent reaching the bed (`bed_bounce_gravity`).
-                st.bed_bounce = Some((old[1], st.vel[1]));
-                BED_BOUNCE_MULTIPLIER * old[1]
+                // corrected for the part of the fall spent reaching the block (`bounce_gravity`). Strict BDS does
+                // so on a bed (fuzz), the client on slime too (recorded).
+                st.bounce = Some((old[1], st.vel[1]));
+                restituted = st.rules == Rules::Client;
+                let multiplier = if bounce == Bounce::Slime { SLIME_BOUNCE_MULTIPLIER } else { BED_BOUNCE_MULTIPLIER };
+                multiplier * old[1]
             }
             Bounce::None => 0.0,
         }
     };
+    if restituted {
+        v[0] += 0.0;
+        v[2] += 0.0;
+    }
     st.set_vel(v);
 }
 
-/// The vertical speed after gravity on a tick that landed on a bed on land, before the 0.98 drag: the vanilla
+/// The vertical speed after gravity on a tick that bounced on a bed (or, as the client, slime) on land, before the 0.98 drag: the vanilla
 /// client's restitution gravity correction, from the speed the tick started
 /// with (`pre`) and the distance it fell (`post`). Its f32 order is the client's.
-pub(crate) fn bed_bounce_gravity(gravity: f32, (pre, post): (f32, f32), vy: f32) -> f32 {
+pub(crate) fn bounce_gravity(gravity: f32, (pre, post): (f32, f32), vy: f32) -> f32 {
     let travelled = ((gravity + gravity) * post.abs() + pre * pre).sqrt();
     let overshoot = ((pre.abs() - travelled) / -gravity).abs();
     gravity * (pre.signum() * (1.0 - overshoot)) + vy
@@ -189,12 +199,12 @@ pub(crate) fn simulate_glide(st: &mut PlayerState) {
     }
     let radians = PI32 / 180.0;
     let (yaw, pitch) = (st.yaw * radians, st.pitch * radians);
-    let yaw_cos = st.trig.table_cos(-yaw - PI32);
-    let yaw_sin = st.trig.table_sin(-yaw - PI32);
+    let yaw_cos = st.rules.trig().table_cos(-yaw - PI32);
+    let yaw_sin = st.rules.trig().table_sin(-yaw - PI32);
     // The table index of cos(-p) can differ from cos(p)'s by one step.
-    let look_pitch_cos = st.trig.table_cos(-pitch);
-    let look = [yaw_sin * -look_pitch_cos, st.trig.table_sin(-pitch), yaw_cos * -look_pitch_cos];
-    let pitch_cos = st.trig.table_cos(pitch);
+    let look_pitch_cos = st.rules.trig().table_cos(-pitch);
+    let look = [yaw_sin * -look_pitch_cos, st.rules.trig().table_sin(-pitch), yaw_cos * -look_pitch_cos];
+    let pitch_cos = st.rules.trig().table_cos(pitch);
 
     let mut v = st.vel;
     let vel_hz = (v[0] * v[0] + v[2] * v[2]).sqrt();
@@ -211,7 +221,7 @@ pub(crate) fn simulate_glide(st: &mut PlayerState) {
     }
     // BDS has no horizontal guard here; looking straight up would divide by zero.
     if pitch < 0.0 && look_hz_sq > 0.0 {
-        let y_accel = vel_hz * -st.trig.table_sin(pitch) * 0.04;
+        let y_accel = vel_hz * -st.rules.trig().table_sin(pitch) * 0.04;
         v[1] += y_accel * 3.2;
         v[0] -= look[0] * y_accel / look_hz;
         v[2] -= look[2] * y_accel / look_hz;

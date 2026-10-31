@@ -16,6 +16,7 @@ mod rotation_noise;
 #[cfg(test)]
 mod tests;
 
+pub use acacia_physics::Rules;
 pub use controls::Controls;
 pub(crate) use auth_input::sort_flags;
 pub(crate) use controls::{attach_actions, VehicleCorrection};
@@ -247,26 +248,6 @@ impl Movement {
         tracing::trace!(tick = self.tick, forward = c.forward, sprint = c.sprint, sprinting = st.sprinting, swimming = st.swimming, speed = st.movement_speed, freeze = st.freeze, yaw = c.yaw, pitch = c.pitch,
             pos = ?out.position, delta = ?out.delta, teleported = out.teleported, flags = ?packet.input_data, "auth input");
         Some(packet)
-    }
-}
-
-/// Whose rules the movement follows where the vanilla client and strict Linux BDS differ.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Rules {
-    /// Predict what strict Linux BDS computes, which corrects a position an ulp off: where the bot plays.
-    #[default]
-    LinuxBds,
-    /// Do as the vanilla Windows client does (1.26.20 and later), to reproduce its recordings: its sine and cosine
-    /// ([`physics::Trig::Client`]) and its handling of a teleport.
-    Client,
-}
-
-impl Rules {
-    pub fn trig(self) -> physics::Trig {
-        match self {
-            Rules::LinuxBds => physics::Trig::LinuxBds,
-            Rules::Client => physics::Trig::Client,
-        }
     }
 }
 

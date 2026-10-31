@@ -375,3 +375,18 @@ fn a_stopped_axis_keeps_its_negative_zero() {
         assert_eq!(st.vel[0].to_bits(), (-0.0f32).to_bits());
     }
 }
+
+/// The client bounces on slime with the speed the tick started with and corrects that tick's gravity for the part
+/// of the fall spent reaching the block, as on a bed (recorded: from -0.31957385 at eye
+/// 13.838529 it reports 0.28445205). Strict BDS bounces with the speed at impact instead.
+#[test]
+fn the_clients_slime_bounce() {
+    let mut w = TestWorld::new();
+    w.fill(Some(TestBlock::Slime), [-2, 11, -2], [2, 11, 2]);
+    let mut st = PlayerState::new([0.5, 13.838_529 - 1.620_01, 0.5]);
+    st.rules = acacia_physics::Rules::Client;
+    st.vel = [0.0, -0.319_573_85, 0.0];
+    tick(&mut st, &IDLE, &w);
+    assert_eq!(st.vel[1], 0.284_452_05);
+    assert_eq!(st.pos[1], 12.0);
+}

@@ -24,6 +24,26 @@ pub enum Trig {
     Client,
 }
 
+/// Whose rules the movement follows where the vanilla client and strict Linux BDS differ.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rules {
+    /// Predict what strict Linux BDS computes, which corrects a position an ulp off: where the bot plays.
+    #[default]
+    LinuxBds,
+    /// Do as the vanilla Windows client does (1.26.20 and later), to reproduce its recordings.
+    Client,
+}
+
+impl Rules {
+    /// Whose sine and cosine.
+    pub fn trig(self) -> Trig {
+        match self {
+            Rules::LinuxBds => Trig::LinuxBds,
+            Rules::Client => Trig::Client,
+        }
+    }
+}
+
 impl Trig {
     pub fn sinf(self, x: f32) -> f32 {
         match self {
