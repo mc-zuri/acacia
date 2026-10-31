@@ -126,6 +126,8 @@ pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules)
     let mut rider = super::ride::Rider::default();
     // Where the client's own dismount put the player, for the next input.
     let mut dismount: Option<Vec3> = None;
+    // The big-wave words the client drew before the next input.
+    let mut rolls: Vec<u32> = Vec::new();
     movement.rules = rules;
     // The recorded clients jump up a block by themselves (their auto jump option).
     movement.auto_jump = rules == Rules::Client;
@@ -149,6 +151,7 @@ pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules)
             }
             Event::Start { feet, yaw, pitch } => movement.start(*feet, *yaw, *pitch),
             Event::Loaded => movement.end_loading(),
+            Event::BigWaveRoll(word) => rolls.push(*word),
             Event::Sent(p) if p.id == Interact::ID => {
                 // The player leaving its vehicle by itself: the client puts it at its dismount spot at once.
                 if rules == Rules::Client
@@ -157,7 +160,7 @@ pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules)
                     && i.action_id == InteractActionId::LeaveVehicle
                     && let (Some(view), Some(registry)) = (world.view(), world.registry())
                 {
-                    dismount = rider.leave(&PhysicsWorld { view, registry });
+                    dismount = rider.leave(&state, &PhysicsWorld { view, registry });
                 }
             }
             Event::Sent(p) => {
@@ -289,6 +292,8 @@ pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules)
                             &PhysicsWorld { view, registry },
                             movement.vehicle_correction.take(),
                             rules,
+                            &std::mem::take(&mut rolls),
+                            recorded,
                         ),
                         _ => None,
                     };
@@ -305,6 +310,11 @@ pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules)
                         // the client's)
                         movement.resync(rec.tick.saturating_sub(1), feet(recorded), [0.0; 3]);
                     }
+                }
+                if rules == Rules::Client {
+                    let solids = rider.left_solids(&state);
+                    movement.set_solids(solids.clone());
+                    movement.set_solids(solids);
                 }
                 let (Some(view), Some(registry)) = (world.view(), world.registry()) else { continue };
                 let Some(out) = movement.tick(&PhysicsWorld { view, registry }) else { continue };

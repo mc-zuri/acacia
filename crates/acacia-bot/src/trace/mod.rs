@@ -5,7 +5,7 @@
 //! File: `BTRC` + version byte, then events: kind `u8`, then for a packet `id u32, len u32, body`,
 //! for an input `len u32, body`, for a start `feet [f32; 3], yaw f32, pitch f32`, for a mark
 //! `len u32, utf8`, for equipment five `i32` (depth strider, soul speed, swift sneak, leather boots, elytra), for
-//! loaded nothing, for a sent packet as for a packet.
+//! loaded nothing, for a sent packet as for a packet, for a big-wave roll its word `u32`.
 //! Integers and floats are little-endian.
 
 mod replay;
@@ -34,6 +34,7 @@ const MARK: u8 = 3;
 const EQUIPMENT: u8 = 4;
 const LOADED: u8 = 5;
 const SENT: u8 = 6;
+const BIG_WAVE_ROLL: u8 = 7;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -51,6 +52,9 @@ pub enum Event {
     Loaded,
     /// A packet the player sent other than its input, in order with the inputs (a firework it used).
     Sent(RawPacket),
+    /// A word the client drew from its level's random generator for a steered boat's big-wave roll, before the input
+    /// of the tick it rolls on (a recording logs them).
+    BigWaveRoll(u32),
 }
 
 /// Whether an [`ANALYSIS_PACKETS`] packet concerns this runtime id.
@@ -125,6 +129,10 @@ impl Recorder {
                 w.write_all(&p.id.to_le_bytes())?;
                 write_bytes(w, &p.body)
             }
+            Event::BigWaveRoll(word) => {
+                w.write_all(&[BIG_WAVE_ROLL])?;
+                w.write_all(&word.to_le_bytes())
+            }
         }
     }
 }
@@ -183,6 +191,7 @@ fn read_event(r: &mut impl Read, kind: u8) -> io::Result<Event> {
             Event::Equipment(Equipment { depth_strider: v[0], soul_speed: v[1], swift_sneak: v[2], leather_boots: v[3] != 0, elytra: v[4] != 0 })
         }
         LOADED => Event::Loaded,
+        BIG_WAVE_ROLL => Event::BigWaveRoll(read_u32(r)?),
         SENT => {
             let id = read_u32(r)?;
             Event::Sent(RawPacket { id, sender_subclient: 0, target_subclient: 0, body: read_bytes(r)? })
@@ -226,6 +235,7 @@ mod tests {
             Event::Packet(RawPacket { id: 7, sender_subclient: 0, target_subclient: 0, body: Bytes::from_static(b"abc") }),
             Event::Input(Bytes::from_static(b"xyz")),
             Event::Loaded,
+            Event::BigWaveRoll(1_199_084_778),
             Event::Sent(RawPacket { id: 30, sender_subclient: 0, target_subclient: 0, body: Bytes::from_static(b"use") }),
         ];
         let mut rec = Recorder::create(&path).unwrap();
