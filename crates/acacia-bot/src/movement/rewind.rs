@@ -105,6 +105,11 @@ impl History {
         self.newest = self.newest.max(tick);
     }
 
+    /// The state at the end of `tick`, while kept.
+    pub(super) fn state_at(&self, tick: u64) -> Option<&PlayerState> {
+        self.entries.iter().find(|e| e.tick == tick).map(|e| &e.after)
+    }
+
     /// Feet position simulated at the end of `tick`, while kept.
     pub(super) fn position_at(&self, tick: u64) -> Option<Vec3> {
         self.entries.iter().find(|e| e.tick == tick).map(|e| e.after.pos)

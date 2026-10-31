@@ -32,6 +32,16 @@ pub(crate) struct CollisionShape {
     pub dims: [f32; 2],
 }
 
+/// Actor flags a server restated (see [`PlayerState::restate_flags`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RestatedFlags {
+    pub sprinting: Option<bool>,
+    pub sneaking: Option<bool>,
+    pub swimming: Option<bool>,
+    pub gliding: Option<bool>,
+    pub crawling: Option<bool>,
+}
+
 /// Authoritative movement state of the local player (bedsim `MovementState`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayerState {
@@ -268,6 +278,27 @@ impl PlayerState {
     pub fn set_movement_attribute(&mut self, value: f32) {
         self.movement_attribute = value;
         self.refresh_movement_speed();
+    }
+
+    /// The server's restated actor flags written over the player's own (`None` leaves a flag): the sprint (with its
+    /// speed), the sneak, the swim, the glide, the crawl.
+    pub fn restate_flags(&mut self, flags: RestatedFlags) {
+        if let Some(v) = flags.sprinting {
+            self.sprinting = v;
+            self.refresh_movement_speed();
+        }
+        if let Some(v) = flags.sneaking {
+            self.sneaking = v;
+        }
+        if let Some(v) = flags.swimming {
+            self.swimming = v;
+        }
+        if let Some(v) = flags.gliding {
+            self.gliding = v;
+        }
+        if let Some(v) = flags.crawling {
+            self.crawling = v;
+        }
     }
 
     /// Sets the freeze the server reports (the "Freeze effect" modifier / -0.05) as of the end of a tick.

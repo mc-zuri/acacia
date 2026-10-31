@@ -46,6 +46,6 @@ pub use input::Input;
 pub use math::{BlockPos, Rules, Trig, Vec3};
 pub use motion::{jump_impulse, steady_glide_look};
 pub use sim::{Outcome, TickOutput, apply_current, tick, touching_water};
-pub use state::{Effects, Equipment, PlayerState};
+pub use state::{Effects, Equipment, PlayerState, RestatedFlags};
 pub use vehicle::{HorseJump, RiderInput, horse, horse_tick};
 pub use world::{BlockPhysics, Bounce, BubbleColumn, InsideMovement, Liquid, LiquidKind, Traversal, WorldView};

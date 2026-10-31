@@ -392,3 +392,51 @@ fn an_additive_sprint_named_boost_stays_in_the_movement_speed() {
         assert_eq!(m.physics.as_ref().unwrap().movement_attribute, speed, "operation {operation}");
     }
 }
+
+/// Following the client, the server's restated actor flags are written over the player's own where they differ from
+/// what the history held on the tick they are stamped for, from the tick after the one they are handled on: a sprint
+/// the server ends stops, and the key held starts it again (recorded: StartSprinting and StartSwimming
+/// again every few ticks). Flags that agree with the history change nothing.
+#[test]
+fn the_servers_restated_sprint_ends_the_clients_where_it_differs() {
+    use acacia_client::proto::packets::SetEntityData;
+    use acacia_client::proto::types::{
+        EntityProperties, InputData, MetadataDictionaryItem, MetadataDictionaryItemKey, MetadataDictionaryItemType,
+        MetadataDictionaryItemValue, MetadataFlags1,
+    };
+    use acacia_physics::test_world::{TestBlock, TestWorld};
+    let mut world = TestWorld::new();
+    world.fill(Some(TestBlock::Stone), [-5, 63, -5], [5, 63, 100]);
+    let restated = |tick: u64, flags: MetadataFlags1| {
+        raw(&SetEntityData {
+            runtime_entity_id: ME.runtime_entity_id,
+            metadata: vec![MetadataDictionaryItem {
+                key: MetadataDictionaryItemKey::Flags,
+                r#type: MetadataDictionaryItemType::Long,
+                legacy_type: 7,
+                value: MetadataDictionaryItemValue::Flags(flags),
+            }],
+            properties: EntityProperties { ints: vec![], floats: vec![] },
+            tick,
+        })
+    };
+    let mut m = Movement::new();
+    m.rules = Rules::Client;
+    m.start([0.5, 64.0, 0.5], 0.0, 0.0);
+    m.controls = Controls { forward: 1.0, sprint: true, ..Controls::default() };
+    let mut last = 0;
+    for _ in 0..5 {
+        last = m.tick(&world).unwrap().tick;
+    }
+    assert!(m.sprinting());
+    // Agreeing with the history: nothing.
+    m.apply(&restated(last, MetadataFlags1::SPRINTING), &ME).unwrap();
+    m.tick(&world);
+    let agreed = m.tick(&world).unwrap();
+    assert!(m.sprinting() && !agreed.input_data.contains(&InputData::StartSprinting));
+    // Ending the sprint: written on the tick after the next, which the held key starts again.
+    let ends = m.tick(&world).unwrap().tick;
+    m.apply(&restated(ends, MetadataFlags1(0)), &ME).unwrap();
+    assert!(!m.tick(&world).unwrap().input_data.contains(&InputData::StartSprinting));
+    assert!(m.tick(&world).unwrap().input_data.contains(&InputData::StartSprinting));
+}

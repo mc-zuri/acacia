@@ -3,12 +3,13 @@
 use acacia_client::proto::packets::{
     ChangeDimension, CorrectPlayerMovePrediction, CorrectPlayerMovePredictionPredictionType, MobEffect, MobEffectEventId, MovePlayer, MovePlayerMode,
     MovementEffect, Respawn,
-    SetEntityMotion, StartGame, UpdateAttributes,
+    SetEntityData, SetEntityMotion, StartGame, UpdateAttributes,
 };
+use acacia_client::proto::types::{MetadataDictionaryItemValue, MetadataFlags1};
 use acacia_client::proto::types::MovementEffectType;
 use acacia_client::proto::{DecodeError, Packet, RawPacket};
 use acacia_physics::constants::FREEZE_SPEED_MODIFIER;
-use acacia_physics::Vec3;
+use acacia_physics::{self as physics, Vec3};
 
 use super::rewind::Correction;
 use super::{Movement, Rules, VehicleCorrection, EYE_HEIGHT, SETBACK};
@@ -34,6 +35,7 @@ impl Movement {
         MovementEffect::ID,
         ChangeDimension::ID,
         StartGame::ID,
+        SetEntityData::ID,
     ];
 
     /// Tracks the effects that change movement; they also arrive at login, before movement starts.
@@ -105,6 +107,31 @@ impl Movement {
             return Ok(());
         };
         match packet.id {
+            SetEntityData::ID if self.rules == Rules::Client => {
+                let d: SetEntityData = packet.decode()?;
+                if d.runtime_entity_id != me.runtime_entity_id {
+                    return Ok(());
+                }
+                let mut flags = physics::RestatedFlags::default();
+                for m in &d.metadata {
+                    match &m.value {
+                        MetadataDictionaryItemValue::Flags(f) => {
+                            let has = |bit: MetadataFlags1| Some(f.0 & bit.0 != 0);
+                            flags.sprinting = has(MetadataFlags1::SPRINTING);
+                            flags.sneaking = has(MetadataFlags1::SNEAKING);
+                            flags.swimming = has(MetadataFlags1::SWIMMING);
+                            flags.gliding = has(MetadataFlags1::GLIDING);
+                        }
+                        _ => {}
+                    }
+                }
+                // The client takes them on the tick after the one it handles them on (recorded: a swim,
+                // restarted every few ticks the server ends it).
+                // (The crawl flag's bit in the extended word is unsettled: left out.)
+                if flags != physics::RestatedFlags::default() {
+                    self.restated.push((self.tick + 2, d.tick, flags));
+                }
+            }
             MovePlayer::ID => {
                 let m: MovePlayer = packet.decode()?;
                 let mine = u64::from(m.runtime_id) == me.runtime_entity_id;

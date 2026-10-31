@@ -67,6 +67,8 @@ pub struct Movement {
     loading: Option<Loading>,
     /// The collision flags of the last tick simulated (vertical, horizontal), which a dimension's loading keeps.
     last_collisions: (bool, bool),
+    /// Actor flags the server restated (`Rules::Client`): (the tick they apply from, the tick stamped, the flags).
+    restated: Vec<(u64, u64, physics::RestatedFlags)>,
     /// The queued teleport is a BDS one, which applies liquid currents on its hold tick.
     current_on_landing: bool,
     keys: KeyLatch,
@@ -120,6 +122,7 @@ impl Movement {
             ack_teleport: false,
             loading: None,
             last_collisions: (false, false),
+            restated: Vec::new(),
             current_on_landing: false,
             recorded_want_down: None,
             keys: KeyLatch::default(),
@@ -216,6 +219,20 @@ impl Movement {
             (c.forward, c.strafe) = (0.0, 0.0);
         }
         let replayed = self.history.apply(st, world);
+        // The server's restated actor flags, written where they differ from what the history held on their tick
+        // (vanilla client).
+        let next = self.tick + 1;
+        for (_, stamped, flags) in self.restated.extract_if(.., |(at, _, _)| *at <= next) {
+            let known = self.history.state_at(stamped);
+            let differs = |value: Option<bool>, held: fn(&PlayerState) -> bool| value.filter(|v| known.is_none_or(|k| held(k) != *v));
+            st.restate_flags(physics::RestatedFlags {
+                sprinting: differs(flags.sprinting, |k| k.sprinting),
+                sneaking: differs(flags.sneaking, |k| k.sneaking),
+                swimming: differs(flags.swimming, |k| k.swimming),
+                gliding: differs(flags.gliding, |k| k.gliding),
+                crawling: differs(flags.crawling, |k| k.crawling),
+            });
+        }
         if replayed > 0 {
             tracing::debug!(tick = self.tick, replayed, "rewound");
         }
