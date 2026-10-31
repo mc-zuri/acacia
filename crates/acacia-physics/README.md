@@ -96,7 +96,8 @@ mismatches there; `tests/bedsim_diff.rs` lists the bedsim scenarios that diverge
   - is where its box's centre is, also on an axis the box did not move along;
   - holds on to a ladder or vine by the sneak key, not the sneak pose;
   - spins after releasing a Riptide trident in water (`PlayerState::riptide_launch`): launched along its look,
-    in the horizontal pose, until it lands, hits a wall or runs 19 ticks.
+    in the horizontal pose, until it lands, hits a wall or runs 19 ticks;
+  - slows a crawl's move before the sprint's gate, and crawls only where crawling fits.
 - Corrections (`correction.rs`): BDS keeps its box and never rebuilds it from the position, so after a
   correction of an ulp or so the corrected centre does not say where its faces are, and rebuilding ours from it
   starts a run of ±1-ulp corrections. `PlayerState::apply_small_correction` keeps the faces that, moved by our

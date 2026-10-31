@@ -177,6 +177,15 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
                 _ => {}
             }
         }
+        // The client crawls only where crawling fits; inside a block where nothing fits the pose stays
+        // (recorded: pushed out of a block standing, the pose stays).
+        if st.rules == crate::math::Rules::Client {
+            match self.can_fit_height_known(st, st.crawling_height) {
+                (_, false) => return false,
+                (false, true) => return true,
+                (true, true) => {}
+            }
+        }
         st.sneaking = false;
         st.crawling = true;
         st.size[1] = st.crawling_height;

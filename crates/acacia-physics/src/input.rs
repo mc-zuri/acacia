@@ -91,7 +91,9 @@ impl Input {
         let sneak = self.sneak && !flies;
         // BDS `IntentSprintTriggerSystem` tests the move input after normalising and the sneak slowdown
         // (also on the sneak's release tick, see `apply_input`; not in water, where sneak means sink).
-        let slowed = (sneak || st.sneaking) && !in_water;
+        // The client's crawl slows the move before the gate too (recorded: no sprint starts crawling at 0.3).
+        let crawl_slows = st.crawling && st.rules == crate::math::Rules::Client;
+        let slowed = (sneak || st.sneaking || crawl_slows) && !in_water;
         let scale = if slowed { sneak_impulse(st, st.ticks_since_can_slowdown + 1) } else { 1.0 };
         // The vanilla client tests the move after the item-use slowdown too, so using an item ends a sprint
         // and blocks one (recorded: StopSprinting on the first use tick).

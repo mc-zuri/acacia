@@ -683,3 +683,27 @@ fn the_clients_riptide_spin() {
     let ends = (0..30).map(|_| tick(&mut st, &up, &w)).position(|out| out.spin.1);
     assert!(ends.is_some() && !st.spinning);
 }
+
+/// The client's crawl slows the move before the sprint's gate, so crawling with the sprint key starts no sprint
+/// (recorded: 0.3 of a move, no StartSprinting); and the client crawls only where crawling fits: inside a
+/// block where nothing fits, the pose stays.
+#[test]
+fn the_clients_crawl_gates_the_sprint_and_needs_room() {
+    let mut w = flat();
+    w.fill(Some(TestBlock::Stone), [-2, 1, -2], [2, 1, 6]);
+    let mut st = standing(&w);
+    st.rules = acacia_physics::Rules::Client;
+    tick(&mut st, &IDLE, &w);
+    assert!(st.crawling, "a block a metre up");
+    for _ in 0..3 {
+        tick(&mut st, &SPRINT, &w);
+        assert!(!st.sprinting, "a crawl's slowed move starts no sprint");
+    }
+    // Inside a solid block nothing fits: the standing pose stays.
+    let mut solid = flat();
+    solid.fill(Some(TestBlock::Stone), [-2, 0, -2], [2, 2, 2]);
+    let mut st = PlayerState::new([0.5, 0.2, 0.5]);
+    st.rules = acacia_physics::Rules::Client;
+    tick(&mut st, &IDLE, &solid);
+    assert!(!st.crawling);
+}
