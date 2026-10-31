@@ -41,6 +41,19 @@ pub fn jump_impulse(mut v: Vec3, jump_height: f32, yaw: f32, sprinting: bool, tr
     v
 }
 
+/// Levitation's vertical speed (before the land's 0.98): the client damps it to 0.8 and adds 0.01 a level, in that
+/// f32 order, on land, in liquids and gliding alike (recorded: the other order levitates an ulp
+/// apart on most ticks otherwise). acacia's BDS form eases it a fifth of the way to 0.05 a level, as Java does; no
+/// BDS trace levitates to say which order BDS takes.
+pub(crate) fn levitate(vy: f32, amplifier: i32, rules: Rules) -> f32 {
+    let level = (amplifier + 1) as f32;
+    if rules == Rules::Client {
+        vy * GLIDE_LEVITATION_DAMP + GLIDE_LEVITATION_PER_LEVEL * level
+    } else {
+        vy + (LEVITATION_GRAVITY_MULTIPLIER * level - vy) * 0.2
+    }
+}
+
 /// Post-move friction on a horizontal axis: an axis within f32 epsilon (2^-23) of zero is scaled by 0 instead,
 /// which stops it but keeps its sign, as the vanilla client does (the sign
 /// shows in `PlayerAuthInput.delta`, walking at yaw ±90 reports z -0).

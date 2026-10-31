@@ -192,9 +192,8 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
             if let Some(bounce) = st.bounce {
                 v[1] = bounce_gravity(st.gravity, bounce, v[1]) * NORMAL_GRAVITY_MULTIPLIER;
             } else if let Some(amp) = st.effects.levitation {
-                let lev = LEVITATION_GRAVITY_MULTIPLIER * (amp + 1) as f32;
                 // The 0.98 applies here too (BDS, as Java; a steady climb is 0.04537, not bedsim's 0.05).
-                v[1] = (v[1] + (lev - v[1]) * 0.2) * NORMAL_GRAVITY_MULTIPLIER;
+                v[1] = levitate(v[1], amp, st.rules) * NORMAL_GRAVITY_MULTIPLIER;
             } else if st.has_gravity {
                 v[1] -= effective_gravity(st, v);
                 v[1] *= NORMAL_GRAVITY_MULTIPLIER;
@@ -241,7 +240,7 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
         // it glides on under Levitation I, settling at -0.01393 a tick).
         if let Some(amp) = st.effects.levitation {
             let mut v = st.vel;
-            v[1] = v[1] * GLIDE_LEVITATION_DAMP + GLIDE_LEVITATION_PER_LEVEL * (amp + 1) as f32;
+            v[1] = levitate(v[1], amp, Rules::Client);
             st.set_vel(v);
         }
         self.apply_inside_block_effects(st);

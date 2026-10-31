@@ -127,8 +127,7 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
             v = [v[0] * 0.5, v[1] * 0.5, v[2] * 0.5];
         }
         if let Some(amp) = st.effects.levitation {
-            let target = LEVITATION_GRAVITY_MULTIPLIER * (amp + 1) as f32;
-            v[1] += (target - v[1]) * 0.2;
+            v[1] = crate::motion::levitate(v[1], amp, st.rules);
         } else if st.has_gravity {
             v[1] -= liquid_gravity(st.swimming, water);
         }

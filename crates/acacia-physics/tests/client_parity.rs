@@ -404,3 +404,16 @@ fn the_clients_sprint_jump_boosts_before_the_push() {
     assert_eq!(st.vel[2].to_bits(), 0.216_740_2f32.to_bits());
     assert_eq!(st.vel[0], 0.000_270_184_68);
 }
+
+/// The client levitates by damping the vertical speed to 0.8 and adding 0.01 a level, in that f32 order (then the
+/// land's 0.98): recorded, Levitation II, from 0.05645871 to 0.06386363 (the BDS form gives an ulp more).
+#[test]
+fn the_clients_levitation() {
+    let w = flat();
+    let mut st = PlayerState::new([0.5, 5.0, 0.5]);
+    st.rules = acacia_physics::Rules::Client;
+    st.effects.levitation = Some(1);
+    st.vel = [0.0, 0.056_458_71, 0.0];
+    tick(&mut st, &IDLE, &w);
+    assert_eq!(st.vel[1].to_bits(), 0.063_863_63f32.to_bits());
+}
