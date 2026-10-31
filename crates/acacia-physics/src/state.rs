@@ -93,6 +93,9 @@ pub struct PlayerState {
     pub dolphin_boost_ticks: i64,
     /// Ticks of swimming until the client next looks for dolphins (`Rules::Client`).
     pub dolphin_scan_ticks: i64,
+    /// The box was rebuilt (a dismount, `Rules::Client`): the next tick takes the land's gravity without moving and
+    /// reports no collision (recorded: delta -0.0784 at 0.001 above the floor).
+    pub skip_move: bool,
     /// The client's sprint boost on the walking speed (`Rules::Client`): its sprint's start and stop set it, and a
     /// server movement attribute sets it to whether the server's value is boosted. BDS's rule boosts while sprinting.
     pub sprint_boost: bool,
@@ -205,6 +208,7 @@ impl PlayerState {
             dolphin_boost_ticks: 0,
             dolphin_scan_ticks: DOLPHIN_SCAN_TICKS,
             sprint_boost: false,
+            skip_move: false,
             spinning: false,
             spin_ticks: 0,
             riptide_launch: 0,

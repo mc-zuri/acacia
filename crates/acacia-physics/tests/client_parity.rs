@@ -748,3 +748,18 @@ fn the_clients_swim_ends_before_its_sprint() {
         assert!(!st.sprinting, "{rules:?}");
     }
 }
+
+/// A rider stepping off a vehicle stands 0.001 above the floor with its box rebuilt: its next tick takes the land's
+/// gravity without moving and reports no collision, then it lands (recorded client inputs).
+#[test]
+fn a_rebuilt_box_moves_nothing_on_its_first_tick() {
+    let w = flat();
+    let mut st = PlayerState::new([0.5, 0.001, 0.5]);
+    st.rules = acacia_physics::Rules::Client;
+    st.on_ground = true;
+    st.skip_move = true;
+    let out = tick(&mut st, &IDLE, &w);
+    assert_eq!((out.position[1], out.delta[1], out.vertical_collision), (0.001, -0.0784, false));
+    let out = tick(&mut st, &IDLE, &w);
+    assert_eq!((out.position[1], out.delta[1], out.vertical_collision), (0.0, -0.0784, true));
+}

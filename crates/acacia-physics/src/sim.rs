@@ -337,6 +337,12 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
             freeze(st);
             return Outcome::Immobile;
         }
+        if std::mem::take(&mut st.skip_move) {
+            let v = st.vel;
+            st.set_vel([v[0], (v[1] - st.gravity) * NORMAL_GRAVITY_MULTIPLIER, v[2]]);
+            (st.collide_x, st.collide_y, st.collide_z) = (false, false, false);
+            return Outcome::Normal;
+        }
         let sweep = st.knockback.unwrap_or(st.vel);
         if !self.loaded(&probe_area(current.extend(sweep))) {
             freeze(st);
