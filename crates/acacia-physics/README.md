@@ -93,7 +93,8 @@ mismatches there; `tests/bedsim_diff.rs` lists the bedsim scenarios that diverge
   - with its auto jump option on (`PlayerState::auto_jump`), jumps a step 0.5 to 1.2 high ahead on the next tick
     (`auto_jump.rs`, Player::checkNeedAutoJump);
   - on a teleport's tick still takes the pushes of the blocks it is in (bubble columns, honey);
-  - is where its box's centre is, also on an axis the box did not move along.
+  - is where its box's centre is, also on an axis the box did not move along;
+  - holds on to a ladder or vine by the sneak key, not the sneak pose.
 - Corrections (`correction.rs`): BDS keeps its box and never rebuilds it from the position, so after a
   correction of an ulp or so the corrected centre does not say where its faces are, and rebuilding ours from it
   starts a run of ±1-ulp corrections. `PlayerState::apply_small_correction` keeps the faces that, moved by our

@@ -643,3 +643,22 @@ fn the_clients_position_is_its_boxs_centre() {
         assert_eq!(st.pos[0], x, "{rules:?}");
     }
 }
+
+/// On a ladder the client holds on by the sneak key, not the sneak: released where a ceiling keeps the sneak pose,
+/// it falls at once (recorded client inputs). BDS holds on while the pose sneaks.
+#[test]
+fn the_client_holds_a_ladder_by_the_sneak_key() {
+    for (rules, falls) in [(acacia_physics::Rules::Client, true), (acacia_physics::Rules::LinuxBds, false)] {
+        let mut w = flat();
+        w.fill(Some(TestBlock::Ladder), [0, 0, 0], [0, 2, 0]);
+        w.fill(Some(TestBlock::Stone), [-1, 3, -1], [1, 3, 1]);
+        let mut st = PlayerState::new([0.5, 1.4, 0.5]);
+        st.rules = rules;
+        st.sneaking = true;
+        st.size[1] = st.sneaking_height;
+        st.vel = [0.0, -0.1, 0.0];
+        tick(&mut st, &IDLE, &w);
+        assert!(st.sneaking, "{rules:?}: no room to stand");
+        assert_eq!(st.vel[1] < -0.1, falls, "{rules:?}: {}", st.vel[1]);
+    }
+}

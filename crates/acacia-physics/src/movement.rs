@@ -140,7 +140,10 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
                 // 6 ticks later on landing).
                 st.jump_delay = 0;
             }
-            if st.sneaking && v[1] < 0.0 {
+            // A sneaker holds on: BDS by the sneak, the client by the sneak key (recorded: released
+            // under a trapdoor, where the sneak pose stays, it falls at once).
+            let holds = if st.rules == Rules::Client { st.pressing_sneak } else { st.sneaking };
+            if holds && v[1] < 0.0 {
                 v[1] = 0.0;
             }
             st.set_vel(v);
