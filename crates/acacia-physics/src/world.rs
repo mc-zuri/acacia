@@ -93,6 +93,9 @@ pub struct BlockPhysics {
     /// Bit `1 << face` set when that face is solid for liquid flow (face order: down, up, north(-z), south(+z), west(-x), east(+x)).
     pub solid_faces: u8,
     pub bubble_column: Option<BubbleColumn>,
+    /// The height of a collision box only the vanilla client gives the block, from its floor (the end portal's
+    /// 0.25 slab; BDS lets a player fall through). It collides under `Rules::Client`.
+    pub client_floor: Option<f32>,
 }
 
 impl BlockPhysics {
@@ -111,6 +114,7 @@ impl BlockPhysics {
         liquid: None,
         solid_faces: 0,
         bubble_column: None,
+        client_floor: None,
     };
 
     /// A generic non-air block with default friction and no faces marked solid.

@@ -89,6 +89,8 @@ pub fn block_physics(registry: &BlockRegistry, block: u32, liquid_layer: impl Fn
         // Approximation for liquid flow: only full cubes block it on every face.
         solid_faces: if s.is_full_cube() { 0x3f } else { 0 },
         bubble_column: has(BlockFlags::BUBBLE_COLUMN).then(|| BubbleColumn { downward: has(BlockFlags::BUBBLE_DRAG), surface: None }),
+        // The client stands on an end portal 0.25 up (recorded: eye 12.87 over a portal at y 11).
+        client_floor: (s.name == "minecraft:end_portal").then_some(0.25),
     }
 }
 

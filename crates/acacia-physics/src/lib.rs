@@ -10,6 +10,7 @@ mod block_effects;
 mod boat;
 mod body;
 mod client_sincos;
+mod client_world;
 mod clip;
 mod collide;
 pub mod constants;

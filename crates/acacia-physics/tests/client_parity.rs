@@ -436,3 +436,21 @@ fn the_clients_sprint_into_a_wall_starts_and_stops() {
         assert_eq!(st.sprint_start_cancelled, cancelled, "{rules:?}");
     }
 }
+
+/// The client stands on an end portal 0.25 up (recorded: walking into the portal at y 11 it lands at
+/// feet 11.25 and stands there until the dimension changes); strict BDS lets the player fall through.
+#[test]
+fn the_client_stands_on_an_end_portal() {
+    for (rules, feet) in [(acacia_physics::Rules::Client, 11.25), (acacia_physics::Rules::LinuxBds, 10.0)] {
+        let mut w = TestWorld::new();
+        w.fill(Some(TestBlock::Stone), [-2, 9, -2], [2, 9, 2]);
+        w.fill(Some(TestBlock::EndPortal), [-2, 11, -2], [2, 11, 2]);
+        let mut st = PlayerState::new([0.5, 12.0, 0.5]);
+        st.rules = rules;
+        for _ in 0..20 {
+            tick(&mut st, &IDLE, &w);
+        }
+        assert_eq!(st.pos[1], feet, "{rules:?}");
+        assert!(st.on_ground);
+    }
+}

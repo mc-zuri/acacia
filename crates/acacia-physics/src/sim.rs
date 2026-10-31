@@ -67,6 +67,14 @@ pub fn apply_current<W: WorldView + ?Sized>(st: &mut PlayerState, world: &W) {
 
 /// Simulates one 50 ms client tick.
 pub fn tick<W: WorldView + ?Sized>(st: &mut PlayerState, input: &Input, world: &W) -> TickOutput {
+    if st.rules == crate::math::Rules::Client {
+        tick_in(st, input, &crate::client_world::ClientShapes(world))
+    } else {
+        tick_in(st, input, world)
+    }
+}
+
+fn tick_in<W: WorldView + ?Sized>(st: &mut PlayerState, input: &Input, world: &W) -> TickOutput {
     let world = &TickCache::new(world, &probe_area(st.bounding_box().extend(st.vel)));
     let sim = Sim { w: world };
     st.jumped = false;

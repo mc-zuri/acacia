@@ -27,6 +27,8 @@ pub enum TestBlock {
     Vine,
     Scaffolding,
     Bed,
+    /// No collision but the vanilla client's 0.25 floor (`BlockPhysics::client_floor`).
+    EndPortal,
     Liquid(Liquid),
 }
 
@@ -61,6 +63,7 @@ impl TestBlock {
             "vine" => Self::Vine,
             "scaffolding" => Self::Scaffolding,
             "bed" => Self::Bed,
+            "end_portal" => Self::EndPortal,
             _ => return None,
         })
     }
@@ -84,7 +87,7 @@ impl TestBlock {
             Self::SoulSand => SOUL_SAND,
             Self::Honey => HONEY,
             Self::Bed => BED,
-            Self::Web | Self::PowderSnow | Self::BerryBush | Self::Vine | Self::Scaffolding | Self::Liquid(_) => &[],
+            Self::Web | Self::PowderSnow | Self::BerryBush | Self::Vine | Self::Scaffolding | Self::EndPortal | Self::Liquid(_) => &[],
         }
     }
 
@@ -106,6 +109,7 @@ impl TestBlock {
             Self::BerryBush => BlockPhysics { inside: InsideMovement::SweetBerryBush, ..block },
             Self::Scaffolding => BlockPhysics { traversal: Traversal::Scaffolding, ..block },
             Self::Bed => BlockPhysics { bounce: Bounce::Bed, ..block },
+            Self::EndPortal => BlockPhysics { client_floor: Some(0.25), ..block },
             Self::Liquid(l) => BlockPhysics::liquid(l),
         }
     }
