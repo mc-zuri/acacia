@@ -137,6 +137,7 @@ pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules)
                 movement.set_equipment(*worn);
             }
             Event::Start { feet, yaw, pitch } => movement.start(*feet, *yaw, *pitch),
+            Event::Loaded => movement.end_loading(),
             Event::Packet(p) => {
                 if p.id == ClientCacheMissResponse::ID
                     && let Ok(r) = p.decode::<ClientCacheMissResponse>()
@@ -193,6 +194,17 @@ pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules)
                 let Ok(rec) = PlayerAuthInput::decode(&mut &body[..]) else { continue };
                 let recorded = vec3(&rec.position);
                 tracing::trace!(tick = rec.tick, pos = ?recorded, delta = ?vec3(&rec.delta), flags = ?rec.input_data, "sent input");
+                if !movement.is_started() && movement.is_loading() {
+                    // A dimension loading: the client's hold, scored as any input.
+                    movement.align_tick(rec.tick);
+                    movement.controls = controls_of(&rec, false, false);
+                    if let Some(input) = movement.loading_input() {
+                        last_tick = input.tick;
+                        report.ticks += 1;
+                        report.inputs.push(InputPair { mark: mark.clone(), ours: input, recorded: rec.clone() });
+                    }
+                    continue;
+                }
                 if !movement.is_started() {
                     // A real client's trace: start from its first reported state, in its input scheme.
                     movement.input_mode = rec.input_mode;

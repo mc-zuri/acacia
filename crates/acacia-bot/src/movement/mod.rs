@@ -62,6 +62,11 @@ pub struct Movement {
     prev_jump: bool,
     /// A teleport superseded by its correction still needs `HandledTeleport` sent.
     ack_teleport: bool,
+    /// A dimension loading (`Rules::Client`): from the change until the client acknowledged it and left its loading
+    /// screen ([`Movement::end_loading`]).
+    loading: Option<Loading>,
+    /// The collision flags of the last tick simulated (vertical, horizontal), which a dimension's loading keeps.
+    last_collisions: (bool, bool),
     /// The queued teleport is a BDS one, which applies liquid currents on its hold tick.
     current_on_landing: bool,
     keys: KeyLatch,
@@ -109,6 +114,8 @@ impl Movement {
             tick: 0,
             prev_jump: false,
             ack_teleport: false,
+            loading: None,
+            last_collisions: (false, false),
             current_on_landing: false,
             recorded_want_down: None,
             keys: KeyLatch::default(),
@@ -211,6 +218,7 @@ impl Movement {
         let knockback = st.knockback;
         st.equipment.elytra = self.elytra;
         let mut out = physics::tick(st, &input, world);
+        self.last_collisions = (out.vertical_collision, out.horizontal_collision);
         if !st.gliding {
             self.controls.glide = false;
         }
@@ -249,6 +257,13 @@ impl Movement {
             pos = ?out.position, delta = ?out.delta, teleported = out.teleported, flags = ?packet.input_data, "auth input");
         Some(packet)
     }
+}
+
+/// Where a dimension's loading holds the player, and the collision flags it reports meanwhile.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Loading {
+    feet: Vec3,
+    collisions: (bool, bool),
 }
 
 impl Default for Movement {

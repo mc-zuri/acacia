@@ -311,3 +311,33 @@ fn a_keyboard_reports_its_sprint_key_as_sprinting() {
         assert_eq!(p.input_data.contains(&F::Sprinting), flagged, "{mode:?}");
     }
 }
+
+/// Following the client, a dimension's loading holds the player where the change put it, an input a tick with delta 0
+/// and the collision flags of its last move; a move meanwhile places it unacknowledged (recorded, the Nether:
+/// held at the change's position, then at the spawn's MovePlayer, VerticalCollision throughout, until the client
+/// acknowledged the change and left its loading screen).
+#[test]
+fn the_clients_dimension_loading_holds_the_player() {
+    use acacia_client::proto::types::InputData;
+    use acacia_physics::test_world::{TestBlock, TestWorld};
+    let mut world = TestWorld::new();
+    world.fill(Some(TestBlock::Stone), [-5, 63, -5], [5, 63, 5]);
+    let mut m = Movement::new();
+    m.rules = Rules::Client;
+    m.start([0.5, 64.0, 0.5], 0.0, 0.0);
+    m.tick(&world);
+    assert!(m.tick(&world).unwrap().input_data.contains(&InputData::VerticalCollision));
+    let change = ChangeDimension { dimension: 1, position: Vec3f { x: 30.5, y: 70.0, z: 30.5 }, respawn: false, loading_screen_id: Some(0) };
+    m.apply(&raw(&change), &ME).unwrap();
+    assert!(m.is_loading() && !m.is_started());
+    let held = m.loading_input().unwrap();
+    assert_eq!((held.position.x, held.position.y, held.position.z), (30.5, 70.0 + EYE_HEIGHT, 30.5));
+    assert_eq!((held.delta.x, held.delta.y, held.delta.z), (0.0, 0.0, 0.0));
+    assert!(held.input_data.contains(&InputData::VerticalCollision), "the last move's flags");
+    m.apply(&move_player(acacia_client::proto::packets::MovePlayerMode::Teleport, 9.5), &ME).unwrap();
+    let moved = m.loading_input().unwrap();
+    assert_eq!(moved.position.z, 9.5);
+    assert!(!moved.input_data.contains(&InputData::HandledTeleport), "no ack while loading");
+    m.end_loading();
+    assert!(m.loading_input().is_none());
+}

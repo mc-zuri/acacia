@@ -134,6 +134,9 @@ impl Bot {
                 if let Some(screen) = travel.loading_screen(LOADING_SCREEN_END) {
                     self.client.send(&screen);
                 }
+                if let Some(r) = &mut self.recorder {
+                    r.write(&crate::trace::Event::Loaded);
+                }
             }
             Step::Arrived => {
                 self.travel = None;

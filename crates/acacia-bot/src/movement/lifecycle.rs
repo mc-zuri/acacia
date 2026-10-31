@@ -1,7 +1,8 @@
 //! Starting, stopping and re-aligning the simulation: at spawn, across a dimension change (docs/DESIGN.md
 //! "Dimension travel") and in replays.
 
-use acacia_physics::{PlayerState, Vec3};
+use acacia_client::proto::packets::PlayerAuthInput;
+use acacia_physics::{self as physics, PlayerState, Vec3};
 
 use super::rewind::History;
 use super::Movement;
@@ -9,6 +10,7 @@ use super::Movement;
 impl Movement {
     /// Starts simulating from the spawn position (feet).
     pub fn start(&mut self, feet: Vec3, yaw: f32, pitch: f32) {
+        self.loading = None;
         let mut st = PlayerState::new(feet);
         st.effects = self.effects;
         st.rules = self.rules;
@@ -20,6 +22,51 @@ impl Movement {
         }
         self.physics = Some(st);
         (self.controls.yaw, self.controls.pitch) = (yaw, pitch);
+    }
+
+    /// The input of a tick while a dimension loads, following the client (`Rules::Client`): the player held where the
+    /// change, or a server move since, put it, delta 0, the collision flags of its last move, nothing acknowledged
+    /// (recorded client inputs: one such input a tick until the client has acknowledged the change and
+    /// left its loading screen). `None` when no dimension is loading.
+    pub(crate) fn loading_input(&mut self) -> Option<PlayerAuthInput> {
+        let loading = self.loading?;
+        self.tick += 1;
+        let input = physics::Input { yaw: self.controls.yaw, pitch: self.controls.pitch, ..physics::Input::default() };
+        let feet = loading.feet;
+        let out = physics::TickOutput {
+            position: feet,
+            eye_position: [feet[0], feet[1] + super::EYE_HEIGHT, feet[2]],
+            delta: [0.0; 3],
+            on_ground: true,
+            vertical_collision: loading.collisions.0,
+            horizontal_collision: loading.collisions.1,
+            jumped: false,
+            teleported: false,
+            move_vector: [0.0, 0.0],
+            outcome: physics::Outcome::Immobile,
+        };
+        let edges = super::auth_input::Edges {
+            sprint: (false, false),
+            sneak: (false, false),
+            jump: (false, false),
+            swim: (false, false),
+            glide: (false, false),
+            fly: (false, false),
+            sneaking: false,
+            sprinting: false,
+            sprint_key: false,
+        };
+        Some(super::auth_input::build(&input, &out, &edges, self.tick, true, self.input_mode))
+    }
+
+    /// The client acknowledged the dimension change and left its loading screen: the next input starts moving again.
+    pub(crate) fn end_loading(&mut self) {
+        self.loading = None;
+    }
+
+    /// A dimension is loading (see [`Movement::loading_input`]).
+    pub(crate) fn is_loading(&self) -> bool {
+        self.loading.is_some()
     }
 
     /// Stops simulating until the next [`Movement::start`]: the position, the rewind history and the server

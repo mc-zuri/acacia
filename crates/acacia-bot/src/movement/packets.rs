@@ -63,7 +63,12 @@ impl Movement {
             return Ok(());
         }
         if packet.id == ChangeDimension::ID {
+            let c: ChangeDimension = packet.decode()?;
             self.leave_dimension();
+            if self.rules == Rules::Client {
+                let feet = [c.position.x, c.position.y, c.position.z];
+                self.loading = Some(super::Loading { feet, collisions: self.last_collisions });
+            }
             return Ok(());
         }
         let Some(st) = &mut self.physics else {
@@ -72,7 +77,13 @@ impl Movement {
             // mode 2 always, mode 1 during a dimension's loading never).
             if packet.id == MovePlayer::ID {
                 let m: MovePlayer = packet.decode()?;
-                self.ack_teleport |= u64::from(m.runtime_id) == me.runtime_entity_id && m.mode == MovePlayerMode::Teleport;
+                let mine = u64::from(m.runtime_id) == me.runtime_entity_id;
+                if let Some(loading) = self.loading.as_mut().filter(|_| mine) {
+                    // A move while the dimension loads places the player unacknowledged (vanilla client).
+                    loading.feet = feet(&m.position);
+                } else {
+                    self.ack_teleport |= mine && m.mode == MovePlayerMode::Teleport;
+                }
             }
             return Ok(());
         };
