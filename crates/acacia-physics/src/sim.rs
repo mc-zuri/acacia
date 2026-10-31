@@ -91,6 +91,9 @@ fn tick_in<W: WorldView + ?Sized>(st: &mut PlayerState, input: &Input, world: &W
     let pose = PoseSnapshot::take(st);
     st.liquid_box = Some(st.bounding_box());
     let (known, move_vector) = sim.apply_input(st, &frame);
+    if st.rules == crate::math::Rules::Client {
+        dolphin_scan(st, world);
+    }
     sim.update_freeze(st);
     let outcome = if known || st.pending_teleport.is_some() {
         sim.simulate_core(st)
@@ -118,6 +121,24 @@ fn tick_in<W: WorldView + ?Sized>(st: &mut PlayerState, input: &Input, world: &W
         move_vector,
         outcome,
     }
+}
+
+/// Dolphin's Grace as the client finds it, after the pose: swimming, it looks for dolphins within reach of its box
+/// every 60 ticks (counted only while swimming), and one found renews a 60-tick boost, which doubles the swim speed
+/// while the player swims.
+fn dolphin_scan<W: WorldView + ?Sized>(st: &mut PlayerState, world: &W) {
+    if st.swimming {
+        if st.dolphin_scan_ticks > 1 {
+            st.dolphin_scan_ticks -= 1;
+        } else {
+            st.dolphin_scan_ticks = DOLPHIN_SCAN_TICKS;
+            if st.dolphin_boost_ticks < DOLPHIN_BOOST_TICKS && world.dolphins_near(&st.bounding_box().grow(DOLPHIN_REACH)) {
+                st.dolphin_boost_ticks = DOLPHIN_BOOST_TICKS;
+            }
+        }
+    }
+    st.swim_speed_multiplier =
+        if st.swimming && st.dolphin_boost_ticks != 0 { DOLPHIN_SWIM_SPEED_MULTIPLIER } else { DEFAULT_SWIM_SPEED_MULTIPLIER };
 }
 
 /// Pose fields restored when an unloaded tick could not be simulated.

@@ -29,6 +29,11 @@ pub const DEFAULT_SWIM_SPEED_MULTIPLIER: f32 = 1.0;
 pub(crate) const GLIDE_FALL_DISTANCE_VELOCITY_THRESHOLD: f32 = -0.5;
 /// Air acceleration picked by the sprint flag alone; it never scales with the movement attribute.
 pub const WALK_AIR_SPEED: f32 = 0.02;
+/// The ticks between a swimming client's looks for dolphins, the boost one found gives, and the reach of the look.
+pub const DOLPHIN_SCAN_TICKS: i64 = 60;
+pub const DOLPHIN_BOOST_TICKS: i64 = 60;
+pub const DOLPHIN_REACH: f32 = 5.0;
+pub const DOLPHIN_SWIM_SPEED_MULTIPLIER: f32 = 2.0;
 pub const SPRINT_AIR_SPEED: f32 = 0.025_999_999;
 pub const WATER_DRAG: f32 = 0.8;
 pub const DEFAULT_MOVEMENT_SPEED: f32 = 0.1;

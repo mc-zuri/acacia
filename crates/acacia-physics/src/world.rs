@@ -167,4 +167,9 @@ pub trait WorldView {
     fn is_area_loaded(&self, _area: &Aabb) -> bool {
         true
     }
+
+    /// Whether a dolphin's box intersects `area` (Dolphin's Grace; none by default).
+    fn dolphins_near(&self, _area: &Aabb) -> bool {
+        false
+    }
 }

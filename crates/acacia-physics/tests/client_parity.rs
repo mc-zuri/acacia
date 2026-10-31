@@ -556,3 +556,41 @@ fn the_clients_depth_strider_speed() {
         + acacia_physics::constants::WATER_DRAG;
     assert_eq!(st.vel[2], (0.98 * speed) * drag);
 }
+
+/// A world of still water with a dolphin's box in it.
+struct DolphinWater(TestWorld, acacia_physics::Aabb);
+
+impl acacia_physics::WorldView for DolphinWater {
+    fn block_collisions(&self, pos: acacia_physics::BlockPos, out: &mut Vec<acacia_physics::Aabb>) {
+        self.0.block_collisions(pos, out);
+    }
+
+    fn block(&self, pos: acacia_physics::BlockPos) -> acacia_physics::BlockPhysics {
+        self.0.block(pos)
+    }
+
+    fn dolphins_near(&self, area: &acacia_physics::Aabb) -> bool {
+        self.1.intersects(area)
+    }
+}
+
+/// The client looks for dolphins every 60 ticks of swimming, 5 blocks around its box; one found gives a 60-tick boost
+/// that doubles the swim speed (recorded: the swim speeds up on its look's tick).
+#[test]
+fn the_client_finds_a_dolphin_every_sixty_ticks_of_swimming() {
+    let water = acacia_physics::Liquid { kind: acacia_physics::LiquidKind::Water, depth: 8, falling: false };
+    let mut w = flat();
+    w.fill(Some(TestBlock::Liquid(water)), [-16, 0, -16], [16, 8, 16]);
+    let dolphin = acacia_physics::Aabb::new(4.0, 2.0, 0.0, 4.9, 2.6, 0.9);
+    let w = DolphinWater(w, dolphin);
+    let mut st = PlayerState::new([0.5, 2.0, 0.5]);
+    st.rules = acacia_physics::Rules::Client;
+    st.swimming = true;
+    st.dolphin_scan_ticks = 3;
+    let swim = Input { swim: true, sprint: true, move_vector: [0.0, 1.0], ..IDLE };
+    tick(&mut st, &swim, &w);
+    tick(&mut st, &swim, &w);
+    assert_eq!(st.dolphin_boost_ticks, 0, "not looked yet");
+    tick(&mut st, &swim, &w);
+    assert_eq!((st.dolphin_scan_ticks, st.dolphin_boost_ticks, st.swim_speed_multiplier), (60, 59, 2.0));
+}

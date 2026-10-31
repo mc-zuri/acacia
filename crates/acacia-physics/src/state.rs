@@ -81,6 +81,8 @@ pub struct PlayerState {
     pub lava_movement_speed: f32,
     pub swim_speed_multiplier: f32,
     pub dolphin_boost_ticks: i64,
+    /// Ticks of swimming until the client next looks for dolphins (`Rules::Client`).
+    pub dolphin_scan_ticks: i64,
 
     pub knockback: Option<Vec3>,
     pub pending_teleport: Option<Vec3>,
@@ -179,6 +181,7 @@ impl PlayerState {
             lava_movement_speed: 0.0,
             swim_speed_multiplier: 0.0,
             dolphin_boost_ticks: 0,
+            dolphin_scan_ticks: DOLPHIN_SCAN_TICKS,
             knockback: None,
             food: 20.0,
             pending_teleport: None,

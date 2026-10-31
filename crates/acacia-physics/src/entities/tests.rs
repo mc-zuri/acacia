@@ -17,7 +17,7 @@ fn boat(z: f32) -> Aabb {
 
 fn walk(yaw: f32, boxes: &[Aabb], ticks: usize) -> Vec<[f32; 3]> {
     let w = floor();
-    let world = WithEntities { world: &w, boxes };
+    let world = WithEntities { world: &w, boxes, dolphins: &[] };
     let mut st = PlayerState::new([0.5, 20.0, 0.5]);
     st.on_ground = true;
     let input = Input { move_vector: [0.0, 1.0], yaw, ..Input::default() };

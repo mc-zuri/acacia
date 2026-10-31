@@ -56,4 +56,8 @@ impl<W: WorldView + ?Sized> WorldView for TickCache<'_, W> {
     fn is_area_loaded(&self, area: &Aabb) -> bool {
         self.inner.is_area_loaded(area)
     }
+
+    fn dolphins_near(&self, area: &Aabb) -> bool {
+        self.inner.dolphins_near(area)
+    }
 }

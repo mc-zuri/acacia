@@ -46,4 +46,8 @@ impl<W: WorldView + ?Sized> WorldView for ClientWorld<'_, W> {
     fn is_area_loaded(&self, area: &Aabb) -> bool {
         self.0.is_area_loaded(area)
     }
+
+    fn dolphins_near(&self, area: &Aabb) -> bool {
+        self.0.dolphins_near(area)
+    }
 }

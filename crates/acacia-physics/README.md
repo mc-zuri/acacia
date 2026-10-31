@@ -87,7 +87,9 @@ mismatches there; `tests/bedsim_diff.rs` lists the bedsim scenarios that diverge
   - glides by its own formula, operation for operation (`client_glide`; BDS's is `simulate_glide`), and the bot
     keeps the look its player gives (no `steady_glide_look`);
   - freezes in powder snow only by the server's movement attribute (BDS's freeze is stepped here);
-  - takes Depth Strider's water speed as `speed + ((walk - speed) * level) / 3`.
+  - takes Depth Strider's water speed as `speed + ((walk - speed) * level) / 3`;
+  - looks for dolphins every 60 ticks of swimming, 5 blocks around its box (`WorldView::dolphins_near`), and one
+    found doubles its swim speed for 60 ticks (Dolphin's Grace).
 - Corrections (`correction.rs`): BDS keeps its box and never rebuilds it from the position, so after a
   correction of an ulp or so the corrected centre does not say where its faces are, and rebuilding ours from it
   starts a run of ±1-ulp corrections. `PlayerState::apply_small_correction` keeps the faces that, moved by our

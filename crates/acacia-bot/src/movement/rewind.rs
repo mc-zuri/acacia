@@ -24,6 +24,8 @@ struct Entry {
     knockback: Option<Vec3>,
     /// The solid entity boxes the tick collided with: a replay meets the entities where they were.
     solids: Vec<Aabb>,
+    /// The dolphins near the tick looked for.
+    dolphins: Vec<Aabb>,
     /// The state at the end of the tick.
     after: PlayerState,
 }
@@ -77,11 +79,11 @@ impl<T: Copy> Timeline<T> {
 }
 
 impl History {
-    pub(super) fn record(&mut self, tick: u64, input: Input, knockback: Option<Vec3>, after: &PlayerState, solids: Vec<Aabb>) {
+    pub(super) fn record(&mut self, tick: u64, input: Input, knockback: Option<Vec3>, after: &PlayerState, solids: Vec<Aabb>, dolphins: Vec<Aabb>) {
         if self.entries.len() == HISTORY {
             self.entries.pop_front();
         }
-        self.entries.push_back(Entry { tick, input, knockback, solids, after: after.clone() });
+        self.entries.push_back(Entry { tick, input, knockback, solids, dolphins, after: after.clone() });
     }
 
     /// Resets the state as of the end of `tick` before the next simulated tick. The newest tick wins:
@@ -208,7 +210,7 @@ impl History {
             }
             st.server_freeze = Some(self.freezes.known(e.tick).unwrap_or(e.after.freeze));
             st.knockback = e.knockback;
-            physics::tick(st, &e.input, &WithEntities { world, boxes: &e.solids });
+            physics::tick(st, &e.input, &WithEntities { world, boxes: &e.solids, dolphins: &e.dolphins });
             e.after = st.clone();
             replayed += 1;
         }

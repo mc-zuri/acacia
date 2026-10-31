@@ -78,6 +78,8 @@ pub struct Movement {
     /// Solid entity boxes for the next tick and the ones seen last ([`Movement::set_solids`]).
     solids: Vec<physics::Aabb>,
     seen_solids: Vec<physics::Aabb>,
+    /// The dolphins near, for Dolphin's Grace ([`Movement::set_dolphins`]).
+    dolphins: Vec<physics::Aabb>,
     /// Replay only: the recorded `WantDown` (bot traces before 2026-10-02 never sent it), else it follows sneak.
     pub(crate) recorded_want_down: Option<bool>,
     last_setback: Option<u64>,
@@ -125,6 +127,7 @@ impl Movement {
             history: History::default(),
             solids: Vec::new(),
             seen_solids: Vec::new(),
+            dolphins: Vec::new(),
             last_setback: None,
             rotation_noise: None,
             rules: Rules::default(),
@@ -188,6 +191,11 @@ impl Movement {
         self.solids = std::mem::replace(&mut self.seen_solids, boxes);
     }
 
+    /// The boxes of the dolphins near, as tracked now: a swimming client looks for them (Dolphin's Grace).
+    pub fn set_dolphins(&mut self, boxes: Vec<physics::Aabb>) {
+        self.dolphins = boxes;
+    }
+
     /// Simulates one tick and returns the `PlayerAuthInput` describing it.
     pub fn tick(&mut self, world: &impl WorldView) -> Option<PlayerAuthInput> {
         let st = self.physics.as_mut()?;
@@ -209,7 +217,8 @@ impl Movement {
             tracing::debug!(tick = self.tick, replayed, "rewound");
         }
         let solids = std::mem::take(&mut self.solids);
-        let world = &physics::WithEntities { world, boxes: &solids };
+        let dolphins = std::mem::take(&mut self.dolphins);
+        let world = &physics::WithEntities { world, boxes: &solids, dolphins: &dolphins };
         st.equipment = self.equipment;
         self.keys.mouse_input = self.mouse_input;
         let input = self.keys.advance(&c, st, world, self.using_item, self.recorded_want_down.unwrap_or(c.sneak));
@@ -247,7 +256,7 @@ impl Movement {
         };
         self.prev_jump = jump;
         self.tick += 1;
-        self.history.record(self.tick, input, knockback, st, solids);
+        self.history.record(self.tick, input, knockback, st, solids, dolphins);
         // Movement starts only after the bot has left the loading screen (bot.rs).
         let mode = if self.mouse_input { PlayerAuthInputInputMode::Mouse } else { self.input_mode };
         let mut packet = auth_input::build(&input, &out, &edges, self.tick, true, mode);

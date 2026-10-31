@@ -10,6 +10,8 @@ use crate::world::{BlockPhysics, WorldView};
 pub struct WithEntities<'a, W: ?Sized> {
     pub world: &'a W,
     pub boxes: &'a [Aabb],
+    /// The dolphins' boxes, for Dolphin's Grace.
+    pub dolphins: &'a [Aabb],
 }
 
 impl<W: WorldView + ?Sized> WorldView for WithEntities<'_, W> {
@@ -28,6 +30,10 @@ impl<W: WorldView + ?Sized> WorldView for WithEntities<'_, W> {
 
     fn is_area_loaded(&self, area: &Aabb) -> bool {
         self.world.is_area_loaded(area)
+    }
+
+    fn dolphins_near(&self, area: &Aabb) -> bool {
+        self.dolphins.iter().any(|b| b.intersects(area)) || self.world.dolphins_near(area)
     }
 }
 

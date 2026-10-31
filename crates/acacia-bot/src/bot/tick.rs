@@ -10,6 +10,8 @@ use crate::Bot;
 const SPAWN_WAIT_TICKS: u32 = 100;
 /// Solid entities this near the feet (blocks) take part in the tick: more than a tick's travel.
 const SOLID_REACH: f32 = 4.0;
+/// How far from the feet the dolphins are handed to the movement (a client looks 5 blocks around its box).
+const DOLPHIN_LOOK: f32 = 8.0;
 
 impl Bot {
     /// One client tick: scheduled actions, then idle input or the physics simulation.
@@ -133,6 +135,7 @@ impl Bot {
         movement.set_abilities(&self.state.player);
         if let Some(feet) = movement.position() {
             movement.set_solids(self.state.entities.solid_boxes(feet, SOLID_REACH));
+            movement.set_dolphins(self.state.entities.dolphin_boxes(feet, DOLPHIN_LOOK));
         }
         let pending = std::mem::take(&mut movement.pending_actions);
         if let Some(mut input) = movement.tick(&PhysicsWorld { view, registry }) {

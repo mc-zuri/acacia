@@ -19,7 +19,26 @@ impl Entity {
     }
 }
 
+impl Entity {
+    /// A dolphin's box, for Dolphin's Grace: its width and height from its data (0.9 by 0.6 without), the floor at its
+    /// position.
+    pub fn dolphin_box(&self) -> Option<Aabb> {
+        if self.kind != "minecraft:dolphin" {
+            return None;
+        }
+        let (w, h) = self.metadata.bounding_box().unwrap_or((0.9, 0.6));
+        let (r, p) = (w * 0.5, &self.position);
+        Some(Aabb::new(p.x - r, p.y, p.z - r, p.x + r, p.y + h, p.z + r))
+    }
+}
+
 impl Entities {
+    /// The dolphins' boxes within `reach` blocks of `feet`.
+    pub fn dolphin_boxes(&self, feet: Vec3, reach: f32) -> Vec<Aabb> {
+        let near = |b: &Aabb| (0..3).all(|i| b.min[i] - reach <= feet[i] && feet[i] <= b.max[i] + reach);
+        self.iter().filter_map(Entity::dolphin_box).filter(near).collect()
+    }
+
     /// Solid entity boxes within `reach` blocks of `feet` (horizontally and vertically).
     pub fn solid_boxes(&self, feet: Vec3, reach: f32) -> Vec<Aabb> {
         let near = |b: &Aabb| (0..3).all(|i| b.min[i] - reach <= feet[i] && feet[i] <= b.max[i] + reach);

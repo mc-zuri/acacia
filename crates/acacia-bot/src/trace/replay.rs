@@ -104,6 +104,9 @@ impl Report {
     }
 }
 
+/// How far from the feet the replay hands the dolphins to the movement (the client looks 5 blocks around its box).
+const DOLPHIN_LOOK: f32 = 8.0;
+
 /// Replays a trace through [`Movement`] with the recorded controls. With `resync`, the state is reset
 /// to the recorded position and velocity after every diverging tick, so each divergence is reported
 /// once instead of cascading (use for traces of real clients).
@@ -113,7 +116,8 @@ pub fn replay(events: &[Event], tolerance: f32, resync: bool) -> Report {
 
 /// [`replay`] following `rules`: [`Rules::Client`] for a recording of the vanilla Windows client.
 pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules) -> Report {
-    let mut state = GameState::default();
+    // The entities too: the dolphins a swimming client looks for.
+    let mut state = GameState::new(crate::state::Trackers { entities: true, ..Default::default() }, 0);
     let mut world = WorldTracker::new("replay".into(), SharedWorlds::new());
     // The recording client held every blob it was sent; later sections name them by id only.
     let blobs = Arc::new(MemoryBlobStore::with_payloads());
@@ -227,6 +231,9 @@ pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules)
                 }
                 movement.align_tick(rec.tick);
                 movement.set_abilities(&state.player);
+                if let Some(feet) = movement.position() {
+                    movement.set_dolphins(state.entities.dolphin_boxes(feet, DOLPHIN_LOOK));
+                }
                 if worn_from_inventory {
                     let worn = crate::movement::equipment::worn(&state.inventory, &state.items);
                     movement.set_equipment(worn);
