@@ -106,6 +106,9 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
             speed = ((st.movement_speed * ratio) * ratio) * ratio;
         }
         block_friction *= idle_friction.unwrap_or(1.0);
+        // Knockback replaces the velocity whatever the travel, a glide's too (vanilla client: the server's motion is
+        // installed before the tick).
+        attempt_knockback(st);
         if st.gliding {
             if st.equipment.elytra && !st.on_ground {
                 return self.glide(st);
@@ -115,7 +118,6 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
             }
         }
 
-        attempt_knockback(st);
         move_relative(st, speed);
         let traversal = self.traversal(st);
         let inside = self.w.block(block_pos(st.pos));

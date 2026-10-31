@@ -189,3 +189,16 @@ fn levitation_keeps_a_glide_and_damps_its_fall() {
         assert_eq!(out.delta[1], want, "tick {}", 21 + n);
     }
 }
+
+/// Knockback while gliding sets the glide's velocity, as the server's motion does on the client before the tick;
+/// a queued knockback was dropped by a glide before.
+#[test]
+fn knockback_reaches_a_glide() {
+    let w = flat();
+    let (mut knocked, glide) = gliding(&w, 30.0, 0.0);
+    let mut set = knocked.clone();
+    let knock = [0.4, 0.5, -0.3];
+    knocked.queue_knockback(knock);
+    set.vel = knock;
+    assert_eq!(tick(&mut knocked, &glide, &w).delta, tick(&mut set, &glide, &w).delta);
+}
