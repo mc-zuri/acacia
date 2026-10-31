@@ -200,11 +200,12 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
         } else if f.sneak_down {
             st.sneaking = true;
             st.size[1] = st.sneaking_height;
-        } else if st.sneaking && (!available || !can_fit(st, st.standing_height, &mut known)) {
-            st.size[1] = st.sneaking_height;
-        } else {
-            st.sneaking = false;
-            st.size[1] = st.standing_height;
+        } else if !available {
+            st.size[1] = if st.sneaking { st.sneaking_height } else { st.standing_height };
+        } else if !self.restore_upright_pose(st, available) {
+            // With the sneak key up the pose is the tallest that fits: a head blocked under 1.8 sneaks, under 1.5
+            // crawls (vanilla client: it starts crawling in a tunnel, moving 0.3 of a walk).
+            known = false;
         }
 
         let was_swimming = st.swimming;

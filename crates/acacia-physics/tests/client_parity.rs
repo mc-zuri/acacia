@@ -270,3 +270,32 @@ fn swimming_steers_toward_the_sine_of_the_negated_pitch() {
     assert!(st.swimming);
     assert_eq!(out.delta[1], (target * 0.085) * 0.8, "pitch {pitch}");
 }
+
+/// A player whose head is blocked with the sneak key up takes the tallest pose that fits: under a ceiling 1 block up
+/// it crawls, and moves 0.3 of a walk from the tick after
+/// (recorded client inputs, 1.26.51.1: the client starts crawling in a tunnel and
+/// steps 0.0294 where acacia stood and walked into the tunnel's mouth).
+#[test]
+fn a_blocked_head_crawls_with_the_sneak_key_up() {
+    let mut w = flat();
+    w.fill(Some(TestBlock::Stone), [-2, 1, -2], [2, 1, 6]);
+    let mut st = PlayerState::new([0.5, 0.0, 0.5]);
+    st.on_ground = true;
+    tick(&mut st, &IDLE, &w);
+    assert!(st.crawling && !st.sneaking, "crawls");
+    assert_eq!(st.bounding_box().max[1] - st.bounding_box().min[1], 0.6);
+    let walk = Input { move_vector: [0.0, 1.0], ..IDLE };
+    tick(&mut st, &walk, &w);
+    let out = tick(&mut st, &walk, &w);
+    assert!(!out.horizontal_collision);
+    assert!(out.delta[2] < 0.06, "a crawl's slow step, {}", out.delta[2]);
+}
+
+/// With room to stand the player stands, the sneak key up.
+#[test]
+fn room_to_stand_stands() {
+    let mut w = flat();
+    w.fill(Some(TestBlock::Stone), [-2, 2, -2], [2, 2, 2]);
+    let st = standing(&w);
+    assert!(!st.crawling && !st.sneaking);
+}
