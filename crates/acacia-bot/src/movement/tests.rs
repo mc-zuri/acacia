@@ -290,3 +290,24 @@ fn the_clients_teleport_holds_its_tick_and_refuses_older_corrections() {
     let next = m.tick(&world).unwrap();
     assert_eq!((next.position.y, next.position.z), (64.0 + EYE_HEIGHT, 9.5), "the older correction is refused");
 }
+
+/// A keyboard client's Sprinting flag is its sprint key, held or not sprinting (recorded: under Blindness the
+/// client walks with SprintDown and Sprinting and no sprint); a touch player's is the sprint itself.
+#[test]
+fn a_keyboard_reports_its_sprint_key_as_sprinting() {
+    use acacia_client::proto::types::InputData as F;
+    use acacia_physics::test_world::{TestBlock, TestWorld};
+    let mut world = TestWorld::new();
+    world.fill(Some(TestBlock::Stone), [-5, 63, -5], [5, 63, 5]);
+    for (mode, flagged) in [(PlayerAuthInputInputMode::Mouse, true), (PlayerAuthInputInputMode::Touch, false)] {
+        let mut m = Movement::new();
+        m.input_mode = mode;
+        m.start([0.5, 64.0, 0.5], 0.0, 0.0);
+        // The key held standing still: no sprint starts.
+        m.controls = Controls { sprint: true, ..Controls::default() };
+        let p = m.tick(&world).unwrap();
+        assert!(!m.sprinting());
+        assert!(p.input_data.contains(&F::SprintDown));
+        assert_eq!(p.input_data.contains(&F::Sprinting), flagged, "{mode:?}");
+    }
+}

@@ -80,10 +80,12 @@ pub(super) fn build(input: &Input, out: &TickOutput, e: &Edges, tick: u64, loade
     set(e.sneak.0, F::SneakPressedRaw);
     set(e.sneak.1, F::StopSneaking);
     set(e.sneak.1, F::SneakReleasedRaw);
-    // Mouse clients send the held key here; for a Touch player BDS reads it as the sprint state itself (it ends the
-    // sprint when it drops and starts one, even sneaking, when it appears). The swim trigger needs it on a swim
-    // start sent with a same-tick StopSprinting.
-    set(e.sprinting || e.swim.0, F::Sprinting);
+    // Mouse clients send the held key here (vanilla keyboard client: under Blindness it reports Sprinting
+    // with no sprint); for a Touch player BDS reads it as the sprint state itself (it ends the sprint when it drops
+    // and starts one, even sneaking, when it appears). The swim trigger needs it on a swim start sent with a
+    // same-tick StopSprinting.
+    let sprinting_flag = if mode == PlayerAuthInputInputMode::Mouse { e.sprint_key } else { e.sprinting || e.swim.0 };
+    set(sprinting_flag, F::Sprinting);
     set(e.sprint_key, F::SprintDown);
     set(e.sprint.0, F::StartSprinting);
     set(e.sprint.1, F::StopSprinting);
