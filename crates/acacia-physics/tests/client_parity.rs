@@ -248,3 +248,25 @@ fn a_falling_step_lands_on_what_it_stepped_onto() {
     assert!(out.on_ground);
     assert_eq!(out.position[1], 0.5, "on the slab");
 }
+
+/// Swimming steers the vertical speed toward the look's y, which the vanilla client takes as the table sine of the
+/// negated pitch angle; the table is not odd, so the negated sine acacia
+/// used differs on most pitches. From rest in deep water one tick moves `(target * 0.085) * 0.8` down.
+#[test]
+fn swimming_steers_toward_the_sine_of_the_negated_pitch() {
+    let k = 0.017453292_f32;
+    let pitch = (2000..9000)
+        .map(|i| i as f32 * 0.01)
+        .find(|&p| acacia_physics::mc_sin(-(p * k)) != -acacia_physics::mc_sin(p * std::f32::consts::PI / 180.0))
+        .expect("a pitch where the forms differ");
+    let target = acacia_physics::mc_sin(-(pitch * k));
+    assert!(target < -0.2);
+    let mut w = TestWorld::new();
+    w.fill(Some(TestBlock::from_kind("water").unwrap()), [-4, 0, -4], [4, 12, 4]);
+    let mut st = PlayerState::new([0.5, 5.0, 0.5]);
+    st.swimming = true;
+    let swim = Input { move_vector: [0.0, 1.0], sprint: true, swim: true, pitch, ..IDLE };
+    let out = tick(&mut st, &swim, &w);
+    assert!(st.swimming);
+    assert_eq!(out.delta[1], (target * 0.085) * 0.8, "pitch {pitch}");
+}
