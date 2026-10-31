@@ -614,3 +614,16 @@ fn the_clients_auto_jump_climbs_a_block() {
         assert_eq!(auto.is_some_and(|out| out.jumped), jumps, "{rules:?} auto jump {on}");
     }
 }
+
+/// The client's teleport tick skips the travel and the move but not the blocks the player is in: teleported into a
+/// rising bubble column, its two cells push at once (recorded: delta 0.12 with HandledTeleport).
+#[test]
+fn the_clients_teleport_tick_takes_a_bubble_columns_push() {
+    let w = Bubbles(flat());
+    let mut st = standing(&flat());
+    st.rules = acacia_physics::Rules::Client;
+    st.queue_teleport([5.5, 5.0, 0.5]);
+    let out = tick(&mut st, &IDLE, &w);
+    assert!(out.teleported);
+    assert_eq!((out.position[1], out.delta[1]), (5.0, 0.12));
+}

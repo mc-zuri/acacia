@@ -259,6 +259,13 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
         st.ensure_pose_heights();
         if let Some(pos) = st.pending_teleport.take() {
             land_teleport(st, pos);
+            if st.rules == crate::math::Rules::Client {
+                // The client's teleport tick skips the travel and the move, not the blocks the player is in: a
+                // bubble column pushes at once (recorded: delta 0.12 on the HandledTeleport tick).
+                self.prepare_collision_box(st);
+                self.apply_bubble_columns(st);
+                self.apply_honey_wall_slide(st);
+            }
             return Outcome::Teleport;
         }
         self.prepare_collision_box(st);
