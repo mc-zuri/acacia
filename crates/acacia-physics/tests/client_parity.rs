@@ -83,3 +83,43 @@ fn blindness_blocks_a_sprint_start_only() {
     tick(&mut st, &SPRINT, &w);
     assert!(st.sprinting, "a running sprint carries on");
 }
+
+/// A world whose ladder cells are waterlogged (the ladder's layer 1 holds a water source).
+struct Waterlogged(TestWorld);
+
+impl acacia_physics::WorldView for Waterlogged {
+    fn block_collisions(&self, pos: acacia_physics::BlockPos, out: &mut Vec<acacia_physics::Aabb>) {
+        self.0.block_collisions(pos, out);
+    }
+
+    fn block(&self, pos: acacia_physics::BlockPos) -> acacia_physics::BlockPhysics {
+        let mut block = self.0.block(pos);
+        if block.climbable {
+            block.liquid = Some(acacia_physics::Liquid { kind: acacia_physics::LiquidKind::Water, depth: 8, falling: false });
+        }
+        block
+    }
+}
+
+/// A held jump on a waterlogged ladder climbs 0.2 a tick, as on land (recorded client inputs,
+/// 1.26.20.4: y 12 -> 20 at exactly 0.200 a tick); the liquid jump's +0.04 rose about 0.04 a tick instead.
+#[test]
+fn a_held_jump_climbs_a_ladder_in_water() {
+    let mut grid = TestWorld::new();
+    grid.fill(Some(TestBlock::Stone), [-2, -1, -2], [2, -1, 2]);
+    // A column of waterlogged ladders (the plate on the +Z face) in the cell the player stands in.
+    grid.fill(Some(TestBlock::Ladder), [0, 0, 0], [0, 8, 0]);
+    let w = Waterlogged(grid);
+    let mut st = PlayerState::new([0.5, 0.0, 0.5]);
+    st.on_ground = true;
+    let jump = Input { jump: true, ..IDLE };
+    let mut last = st.pos[1];
+    for n in 0..12 {
+        let out = tick(&mut st, &jump, &w);
+        if n >= 2 {
+            let rise = out.position[1] - last;
+            assert!((rise - 0.2).abs() < 1e-6, "tick {n} rises {rise}, not 0.2");
+        }
+        last = out.position[1];
+    }
+}
