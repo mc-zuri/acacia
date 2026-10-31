@@ -84,8 +84,9 @@ pub struct Movement {
     /// Solid entity boxes for the next tick and the ones seen last ([`Movement::set_solids`]).
     solids: Vec<physics::Aabb>,
     seen_solids: Vec<physics::Aabb>,
-    /// The dolphins near, for Dolphin's Grace ([`Movement::set_dolphins`]).
+    /// The dolphins near, for Dolphin's Grace ([`Movement::follow_dolphins`]), and where the client draws them.
     dolphins: Vec<physics::Aabb>,
+    dolphin_follower: crate::state::DolphinFollower,
     /// Replay only: the recorded `WantDown` (bot traces before 2026-10-02 never sent it), else it follows sneak.
     pub(crate) recorded_want_down: Option<bool>,
     last_setback: Option<u64>,
@@ -139,6 +140,7 @@ impl Movement {
             solids: Vec::new(),
             seen_solids: Vec::new(),
             dolphins: Vec::new(),
+            dolphin_follower: Default::default(),
             last_setback: None,
             rotation_noise: None,
             rules: Rules::default(),
@@ -218,9 +220,10 @@ impl Movement {
         }
     }
 
-    /// The boxes of the dolphins near, as tracked now: a swimming client looks for them (Dolphin's Grace).
-    pub fn set_dolphins(&mut self, boxes: Vec<physics::Aabb>) {
-        self.dolphins = boxes;
+    /// Steps the dolphins the server moves a tick as the client draws them and keeps those near `feet`, which a
+    /// swimming client looks for (Dolphin's Grace).
+    pub fn follow_dolphins(&mut self, entities: &crate::state::Entities, feet: Vec3) {
+        self.dolphins = self.dolphin_follower.step(entities, feet, DOLPHIN_LOOK);
     }
 
     /// Simulates one tick and returns the `PlayerAuthInput` describing it.
@@ -322,6 +325,9 @@ pub(crate) struct Loading {
     feet: Vec3,
     collisions: (bool, bool),
 }
+
+/// How far from the feet the dolphins are kept (a client looks 5 blocks around its box).
+const DOLPHIN_LOOK: f32 = 8.0;
 
 impl Default for Movement {
     fn default() -> Self { Self::new() }

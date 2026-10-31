@@ -11,6 +11,7 @@ mod equipment;
 mod moves;
 mod properties;
 mod solids;
+pub use solids::DolphinFollower;
 
 pub use equipment::Equipment;
 pub use properties::{Property, Values as PropertyValues};

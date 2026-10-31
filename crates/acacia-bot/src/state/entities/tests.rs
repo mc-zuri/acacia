@@ -283,3 +283,20 @@ fn synced_properties_read_by_their_kinds_definitions() {
     assert_eq!(es.properties(pig).count(), 2);
     assert_eq!(es.property(es.get(3).unwrap(), "minecraft:climate_variant"), None);
 }
+
+/// The client draws a dolphin moving toward the newest server position over three ticks, taking a position from the
+/// tick after it arrives: a third of the way, then half the rest, then there (recorded: found on the
+/// client's look only so).
+#[test]
+fn dolphins_trail_their_server_position_as_the_client_draws_them() {
+    let mut es = world();
+    es.apply(&add_entity(5, -5, "minecraft:dolphin", v(0.0, 64.0, 0.0)), &ME).unwrap();
+    let mut follower = DolphinFollower::default();
+    let z = |boxes: Vec<acacia_physics::Aabb>| (boxes[0].min[2] + boxes[0].max[2]) * 0.5;
+    assert_eq!(z(follower.step(&es, [0.0, 64.0, 0.0], 20.0)), 0.0);
+    es.apply(&raw(&MoveEntityDelta { z: Some(3.0), ..delta(5) }), &ME).unwrap();
+    assert_eq!(z(follower.step(&es, [0.0, 64.0, 0.0], 20.0)), 0.0, "the new position takes from the next tick");
+    assert_eq!(z(follower.step(&es, [0.0, 64.0, 0.0], 20.0)), 1.0);
+    assert_eq!(z(follower.step(&es, [0.0, 64.0, 0.0], 20.0)), 2.0);
+    assert_eq!(z(follower.step(&es, [0.0, 64.0, 0.0], 20.0)), 3.0);
+}

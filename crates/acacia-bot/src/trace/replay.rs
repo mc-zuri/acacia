@@ -104,8 +104,6 @@ impl Report {
     }
 }
 
-/// How far from the feet the replay hands the dolphins to the movement (the client looks 5 blocks around its box).
-const DOLPHIN_LOOK: f32 = 8.0;
 /// The Riptide enchantment's id.
 const RIPTIDE: i16 = 30;
 
@@ -254,7 +252,7 @@ pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules)
                 movement.align_tick(rec.tick);
                 movement.set_abilities(&state.player);
                 if let Some(feet) = movement.position() {
-                    movement.set_dolphins(state.entities.dolphin_boxes(feet, DOLPHIN_LOOK));
+                    movement.follow_dolphins(&state.entities, feet);
                 }
                 if worn_from_inventory {
                     let worn = crate::movement::equipment::worn(&state.inventory, &state.items);
