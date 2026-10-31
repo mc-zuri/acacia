@@ -534,3 +534,25 @@ fn the_client_freezes_by_the_servers_attribute_only() {
         assert_eq!(st.freeze > 0.0, frozen, "{rules:?}");
     }
 }
+
+/// Depth Strider's water speed in the client's f32 order, `speed + ((walk - speed) * level) / 3` (recorded: acacia's
+/// `(walk - speed) * (level / 3)` moved an ulp apart): from rest on
+/// the floor of still water at level 2, a tick forward pushes 0.98 times that speed, then the drag (level 3 gives the
+/// same float either way).
+#[test]
+fn the_clients_depth_strider_speed() {
+    let water = acacia_physics::Liquid { kind: acacia_physics::LiquidKind::Water, depth: 8, falling: false };
+    let mut w = flat();
+    w.fill(Some(TestBlock::Liquid(water)), [-4, 0, -4], [4, 2, 4]);
+    let mut st = PlayerState::new([0.5, 0.0, 0.5]);
+    st.rules = acacia_physics::Rules::Client;
+    st.on_ground = true;
+    st.equipment.depth_strider = 2;
+    tick(&mut st, &IDLE, &w);
+    let walk = Input { move_vector: [0.0, 1.0], ..IDLE };
+    tick(&mut st, &walk, &w);
+    let speed = 0.02f32 + ((0.1f32 - 0.02) * 2.0) / 3.0;
+    let drag = (acacia_physics::constants::DEFAULT_GROUND_DRAG - acacia_physics::constants::WATER_DRAG) * (2.0 / 3.0)
+        + acacia_physics::constants::WATER_DRAG;
+    assert_eq!(st.vel[2], (0.98 * speed) * drag);
+}

@@ -68,7 +68,13 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
                 }
                 // On the tick a swim stops the server's sprint, which we end with it, is still on.
                 let boost = if stopped_swimming && !st.sprinting { SPRINT_SPEED_MULTIPLIER } else { 1.0 };
-                speed += (st.movement_speed * boost - speed) * (depth_strider / 3.0);
+                let walk = st.movement_speed * boost;
+                speed = if st.rules == crate::math::Rules::Client {
+                    // The client's f32 order (recorded: the other order moves an ulp apart).
+                    speed + ((walk - speed) * depth_strider) / 3.0
+                } else {
+                    speed + (walk - speed) * (depth_strider / 3.0)
+                };
             }
         }
         move_relative(st, speed);
