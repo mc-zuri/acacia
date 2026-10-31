@@ -123,7 +123,16 @@ impl Input {
         let keep_swim = !stand_fits || in_water && moving && !swim_surfacing && self.sprint && !hungry;
         let swim = self.swim || if st.swimming { keep_swim } else { wanted && eyes_in_water };
         // While swimming, the sprint ends only with the swim's input or out of water (with StopSwimming).
-        let keeps = if st.swimming { in_water && (self.sprint && !hungry || !stand_fits) } else { sprinting };
+        // The client decides the sprint before the swim: a swimmer's sprint ends only out of water, and a swim the
+        // released key ends takes the sprint with it on the tick after (recorded: StopSwimming, then
+        // StopSprinting).
+        let keeps = if st.swimming && st.rules == crate::math::Rules::Client {
+            in_water
+        } else if st.swimming {
+            in_water && (self.sprint && !hungry || !stand_fits)
+        } else {
+            sprinting
+        };
         // The client starts a sprint into a wall and stops it on the same tick (StartSprinting and StopSprinting on
         // every tick it runs into the wall); BDS's start waits for the wall to clear.
         let stalls = st.rules == Rules::Client && st.sprint_movement_blocked && self.sprint && enough;

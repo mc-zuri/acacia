@@ -724,3 +724,27 @@ fn the_clients_sprint_boost_follows_the_servers_attribute() {
         assert_eq!(st.movement_speed > 0.11, boosted, "{rules:?}: {}", st.movement_speed);
     }
 }
+
+/// The client decides the sprint before the swim: a swimmer's sprint ends only out of water, so a swim the released
+/// sprint key ends keeps the sprint that tick and stops it on the next (recorded:
+/// StopSwimming, then StopSprinting). BDS's rule ends both together.
+#[test]
+fn the_clients_swim_ends_before_its_sprint() {
+    let water = acacia_physics::Liquid { kind: acacia_physics::LiquidKind::Water, depth: 8, falling: false };
+    for (rules, sprint_after) in [(acacia_physics::Rules::Client, true), (acacia_physics::Rules::LinuxBds, false)] {
+        let mut w = flat();
+        w.fill(Some(TestBlock::Liquid(water)), [-16, 0, -16], [16, 4, 16]);
+        let mut st = PlayerState::new([0.5, 1.0, 0.5]);
+        st.rules = rules;
+        let swim = Input { swim: true, ..SPRINT };
+        for _ in 0..5 {
+            tick(&mut st, &swim, &w);
+        }
+        assert!(st.swimming && st.sprinting, "{rules:?}");
+        tick(&mut st, &IDLE, &w);
+        assert!(!st.swimming, "{rules:?}");
+        assert_eq!(st.sprinting, sprint_after, "{rules:?}");
+        tick(&mut st, &IDLE, &w);
+        assert!(!st.sprinting, "{rules:?}");
+    }
+}
