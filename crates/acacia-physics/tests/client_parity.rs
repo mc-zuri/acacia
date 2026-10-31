@@ -487,3 +487,21 @@ fn the_client_rises_in_a_bubble_column_as_in_air() {
     assert_eq!(out.position[1], 5.2792);
     assert_eq!(out.delta[1], 0.257_615_98);
 }
+
+/// The client descends through scaffolding on the sneak key from standing on top of it, 0.15 a tick, and the tick's
+/// drag still applies (recorded: eye 21.62 to 21.47 on the sneak's first tick, delta -0.147).
+/// Strict BDS leaves a sneaker on the ground to its ordinary gravity and skips the drag.
+#[test]
+fn the_client_descends_scaffolding_from_its_top() {
+    let mut w = TestWorld::new();
+    w.fill(Some(TestBlock::Stone), [-2, -1, -2], [2, -1, 2]);
+    w.fill(Some(TestBlock::Scaffolding), [0, 0, 0], [0, 19, 0]);
+    // (the test world's scaffolding has no top: the player stands in the column, on the ground as on its top)
+    let mut st = PlayerState::new([0.5, 15.0, 0.5]);
+    st.rules = acacia_physics::Rules::Client;
+    st.on_ground = true;
+    let sneak = Input { sneak: true, want_down: true, ..IDLE };
+    let out = tick(&mut st, &sneak, &w);
+    assert_eq!(out.position[1], 14.85);
+    assert_eq!(out.delta[1], -0.15 * 0.98);
+}

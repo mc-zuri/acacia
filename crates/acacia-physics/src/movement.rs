@@ -188,7 +188,10 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
         set_post_collision_motion(st, old_vel, old_on_ground, &under, st.gravity);
 
         let mut v = st.vel;
-        if !scaffold_descend {
+        if scaffold_descend && st.rules == Rules::Client {
+            // The client's descent skips gravity, not the drag (recorded: -0.147 a tick).
+            v[1] *= NORMAL_GRAVITY_MULTIPLIER;
+        } else if !scaffold_descend {
             if let Some(bounce) = st.bounce {
                 v[1] = bounce_gravity(st.gravity, bounce, v[1]) * NORMAL_GRAVITY_MULTIPLIER;
             } else if let Some(amp) = st.effects.levitation {

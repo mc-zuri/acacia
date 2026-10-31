@@ -39,8 +39,9 @@ pub(crate) fn apply_ascendable_movement(st: &mut PlayerState, traversal: Travers
     let mut v = st.vel;
     match traversal {
         Traversal::Scaffolding => {
-            // On the ground below, sneaking inside scaffolding leaves ordinary gravity (BDS fuzz).
-            if st.pressing_descend && !st.on_ground {
+            // On the ground below, sneaking inside scaffolding leaves ordinary gravity (BDS fuzz); the client
+            // descends from standing on it too (recorded: -0.15 from the sneak's first tick).
+            if st.pressing_descend && (!st.on_ground || st.rules == crate::math::Rules::Client) {
                 v[1] = -0.15;
                 st.set_vel(v);
                 return true;
