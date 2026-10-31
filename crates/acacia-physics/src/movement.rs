@@ -200,8 +200,8 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
                 v[1] *= NORMAL_GRAVITY_MULTIPLIER;
             }
         }
-        v[0] *= block_friction;
-        v[2] *= block_friction;
+        v[0] = apply_friction(v[0], block_friction);
+        v[2] = apply_friction(v[2], block_friction);
         // A wall climb sets the speed after the move and gravity, from this tick's collision (vanilla client).
         if self.w.block(block_pos(st.pos)).climbable && (st.collide_x || st.collide_z) {
             v[1] = CLIMB_SPEED;

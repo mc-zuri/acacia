@@ -36,6 +36,13 @@ pub fn jump_impulse(mut v: Vec3, jump_height: f32, yaw: f32, sprinting: bool) ->
     v
 }
 
+/// Post-move friction on a horizontal axis: an axis within f32 epsilon (2^-23) of zero is scaled by 0 instead,
+/// which stops it but keeps its sign, as the vanilla client does (the sign
+/// shows in `PlayerAuthInput.delta`, walking at yaw ±90 reports z -0).
+pub(crate) fn apply_friction(v: f32, factor: f32) -> f32 {
+    (if v.abs() <= f32::EPSILON { 0.0 } else { factor }) * v
+}
+
 pub(crate) fn attempt_knockback(st: &mut PlayerState) {
     if let Some(k) = st.knockback {
         st.set_vel(k);
@@ -228,7 +235,18 @@ pub(crate) fn sprint_movement_blocked(requested: Vec3, actual: Vec3) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::steady_glide_look;
+    use super::{apply_friction, steady_glide_look};
+
+    /// An axis within 2^-23 of zero stops but keeps its sign (the client reports z -0 walking at yaw 90); one
+    /// just over it takes the friction.
+    #[test]
+    fn friction_stops_a_vanishing_axis_keeping_its_sign() {
+        let (stopped, kept) = (apply_friction(-3e-9, 0.546), apply_friction(3e-9, 0.546));
+        assert!(stopped == 0.0 && stopped.is_sign_negative() && kept == 0.0 && kept.is_sign_positive());
+        assert_eq!(apply_friction(f32::EPSILON, 0.546), 0.0);
+        let over = f32::EPSILON * 2.0;
+        assert_eq!(apply_friction(over, 0.546), over * 0.546);
+    }
 
     #[test]
     fn steady_glide_look_moves_only_edge_angles() {

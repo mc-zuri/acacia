@@ -3,7 +3,7 @@
 use crate::block_effects::apply_stuck_speed_multiplier;
 use crate::constants::*;
 use crate::math::{block_pos, sub};
-use crate::motion::{attempt_knockback, move_relative, set_post_collision_motion};
+use crate::motion::{apply_friction, attempt_knockback, move_relative, set_post_collision_motion};
 use crate::sim::Sim;
 use crate::state::PlayerState;
 use crate::world::WorldView;
@@ -70,11 +70,6 @@ pub(crate) fn control_vertical(st: &mut PlayerState) -> Option<f32> {
     idle_friction
 }
 
-/// BDS post-move friction: an axis already within f32 epsilon of zero stops.
-fn drag(v: f32, factor: f32) -> f32 {
-    if v.abs() <= f32::EPSILON { 0.0 } else { factor * v }
-}
-
 impl<W: WorldView + ?Sized> Sim<'_, W> {
     pub(crate) fn fly(&self, st: &mut PlayerState) -> bool {
         let friction = if st.on_ground { self.w.block(block_pos(sub(st.pos, [0.0, 0.5, 0.0]))).friction } else { 1.0 };
@@ -104,7 +99,7 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
             None => DEFAULT_AIR_FRICTION * friction,
         };
         let v = st.vel;
-        st.set_vel([drag(v[0], horizontal), v[1] * FLY_VERTICAL_DRAG, drag(v[2], horizontal)]);
+        st.set_vel([apply_friction(v[0], horizontal), v[1] * FLY_VERTICAL_DRAG, apply_friction(v[2], horizontal)]);
         self.apply_inside_block_effects(st);
         true
     }
