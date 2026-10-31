@@ -93,6 +93,11 @@ pub struct PlayerState {
     pub dolphin_boost_ticks: i64,
     /// Ticks of swimming until the client next looks for dolphins (`Rules::Client`).
     pub dolphin_scan_ticks: i64,
+    /// The riptide spin (`Rules::Client`): spinning, and the ticks it has run.
+    pub spinning: bool,
+    pub spin_ticks: i64,
+    /// A riptide trident released this tick: its Riptide level (0 for none), consumed by the tick.
+    pub riptide_launch: i32,
     /// The client's auto jump option (`Rules::Client`; see `auto_jump`).
     pub auto_jump: bool,
     /// The last tick's look ahead asked for a jump: this tick holds it.
@@ -196,6 +201,9 @@ impl PlayerState {
             swim_speed_multiplier: 0.0,
             dolphin_boost_ticks: 0,
             dolphin_scan_ticks: DOLPHIN_SCAN_TICKS,
+            spinning: false,
+            spin_ticks: 0,
+            riptide_launch: 0,
             auto_jump: false,
             auto_jump_next: false,
             knockback: None,
@@ -252,7 +260,7 @@ impl PlayerState {
 
     /// Eye position for `PlayerAuthInput.position`.
     pub fn eye_position(&self) -> Vec3 {
-        let offset = if self.swim_pose() || self.crawling || self.gliding {
+        let offset = if self.swim_pose() || self.crawling || self.gliding || self.spinning {
             COMPACT_PLAYER_HEIGHT_OFFSET
         } else if self.sneaking {
             SNEAKING_PLAYER_HEIGHT_OFFSET

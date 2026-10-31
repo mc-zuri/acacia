@@ -106,6 +106,8 @@ impl Report {
 
 /// How far from the feet the replay hands the dolphins to the movement (the client looks 5 blocks around its box).
 const DOLPHIN_LOOK: f32 = 8.0;
+/// The Riptide enchantment's id.
+const RIPTIDE: i16 = 30;
 
 /// Replays a trace through [`Movement`] with the recorded controls. With `resync`, the state is reset
 /// to the recorded position and velocity after every diverging tick, so each divergence is reported
@@ -155,6 +157,24 @@ pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules)
                     && state.items.name(i32::from(u.held_item.network_id)) == Some("minecraft:firework_rocket")
                 {
                     movement.predict_glide_boost();
+                }
+                // A trident's charge and release: the use slows the player, a Riptide trident released launches it.
+                if p.id == InventoryTransaction::ID
+                    && let Ok(t) = p.decode::<InventoryTransaction>()
+                {
+                    let trident = |id: i16| state.items.name(i32::from(id)) == Some("minecraft:trident");
+                    match &t.transaction.transaction_data {
+                        TransactionTransactionData::ItemUse(u)
+                            if u.action_type == TransactionUseItemActionType::ClickAir && trident(u.held_item.network_id) =>
+                        {
+                            movement.start_using_item();
+                        }
+                        TransactionTransactionData::ItemRelease(r) if trident(r.held_item.network_id) => {
+                            let stack = crate::state::ItemStack::from(r.held_item.clone());
+                            movement.release_item(i32::from(crate::interact::breaking::enchantment_level(&stack, RIPTIDE)));
+                        }
+                        _ => {}
+                    }
                 }
             }
             Event::Packet(p) => {

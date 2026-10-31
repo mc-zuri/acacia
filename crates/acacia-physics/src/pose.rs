@@ -11,7 +11,7 @@ impl PlayerState {
     pub(crate) fn collision_dims(&self) -> [f32; 2] {
         let scale = self.size[2];
         let mut height = self.size[1] * scale;
-        if self.swim_pose() || self.gliding {
+        if self.swim_pose() || self.gliding || self.spinning {
             height = self.size[0] * scale;
         }
         [(self.size[0] * 0.5) * scale, height]

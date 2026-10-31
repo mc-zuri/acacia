@@ -55,6 +55,8 @@ pub struct Movement {
     carried_attribute: Option<f32>,
     /// Holding "use" on an item (eating, drinking), which slows movement.
     pub(crate) using_item: bool,
+    /// An item use the player started since the last input (`StartUsingItem`).
+    use_started: bool,
     /// An elytra is worn (set by the bot every tick).
     pub(crate) elytra: bool,
     physics: Option<PlayerState>,
@@ -117,6 +119,7 @@ impl Movement {
             spawn_wait: 0,
             carried_attribute: None,
             using_item: false,
+            use_started: false,
             elytra: false,
             physics: None,
             tick: 0,
@@ -198,6 +201,21 @@ impl Movement {
     /// take effect a tick late: strict BDS collides a tick with the shapes it fetched on the tick before.
     pub fn set_solids(&mut self, boxes: Vec<physics::Aabb>) {
         self.solids = std::mem::replace(&mut self.seen_solids, boxes);
+    }
+
+    /// The player started using an item (a trident's charge): it slows the player until released, and the next
+    /// input reports `StartUsingItem`.
+    pub fn start_using_item(&mut self) {
+        self.using_item = true;
+        self.use_started = true;
+    }
+
+    /// The player released the item it used; a trident with Riptide `level` launches it (`Rules::Client`).
+    pub fn release_item(&mut self, riptide: i32) {
+        self.using_item = false;
+        if let Some(st) = self.physics.as_mut() {
+            st.riptide_launch = riptide;
+        }
     }
 
     /// The boxes of the dolphins near, as tracked now: a swimming client looks for them (Dolphin's Grace).
@@ -285,6 +303,10 @@ impl Movement {
         // Movement starts only after the bot has left the loading screen (bot.rs).
         let mode = if self.mouse_input { PlayerAuthInputInputMode::Mouse } else { self.input_mode };
         let mut packet = auth_input::build(&input, &out, &edges, self.tick, true, mode);
+        if std::mem::take(&mut self.use_started) {
+            packet.input_data.push(acacia_client::proto::types::InputData::StartUsingItem);
+            auth_input::sort_flags(&mut packet.input_data);
+        }
         if self.mouse_input {
             packet.interaction_model = PlayerAuthInputInteractionModel::Crosshair;
         }

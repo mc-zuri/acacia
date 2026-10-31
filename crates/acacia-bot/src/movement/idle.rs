@@ -100,6 +100,7 @@ impl Idle {
             teleported,
             move_vector: [0.0, 0.0],
             auto_jumping: false,
+            spin: (false, false),
             outcome: if teleported { Outcome::Teleport } else { Outcome::Normal },
         };
         let edges = Edges {

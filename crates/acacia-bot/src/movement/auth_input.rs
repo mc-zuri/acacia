@@ -75,6 +75,8 @@ pub(super) fn build(input: &Input, out: &TickOutput, e: &Edges, tick: u64, loade
     set(e.jump.0, F::JumpPressedRaw);
     set(e.jump.1, F::JumpReleasedRaw);
     set(out.jumped, F::StartJumping);
+    set(out.spin.0, F::StartSpinAttack);
+    set(out.spin.1, F::StopSpinAttack);
     // A keyboard client reports its sneak key and the key's raw edges, sneaking or not (recorded: flying,
     // Sneaking and SneakPressedRaw with the key, no StartSneaking); a touch player's are the sneak's.
     let keyboard = mode == PlayerAuthInputInputMode::Mouse;

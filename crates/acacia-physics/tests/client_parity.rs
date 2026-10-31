@@ -662,3 +662,24 @@ fn the_client_holds_a_ladder_by_the_sneak_key() {
         assert_eq!(st.vel[1] < -0.1, falls, "{rules:?}: {}", st.vel[1]);
     }
 }
+
+/// A Riptide trident released in water launches the client along its look at (level + 1) * 0.75 and spins it in the
+/// horizontal pose until it lands, hits a wall or runs 19 ticks (recorded:
+/// StartSpinAttack, then StopSpinAttack on landing).
+#[test]
+fn the_clients_riptide_spin() {
+    let water = acacia_physics::Liquid { kind: acacia_physics::LiquidKind::Water, depth: 8, falling: false };
+    let mut w = flat();
+    w.fill(Some(TestBlock::Liquid(water)), [-16, 0, -16], [16, 3, 16]);
+    let mut st = PlayerState::new([0.5, 1.0, 0.5]);
+    st.rules = acacia_physics::Rules::Client;
+    tick(&mut st, &IDLE, &w);
+    st.riptide_launch = 3;
+    let up = Input { pitch: -90.0, ..IDLE };
+    let out = tick(&mut st, &up, &w);
+    assert_eq!(out.spin, (true, false));
+    assert!(st.spinning && out.delta[1] > 1.5, "{:?}", out.delta);
+    assert!((st.bounding_box().max[1] - st.bounding_box().min[1] - 0.6).abs() < 1e-6, "the horizontal pose");
+    let ends = (0..30).map(|_| tick(&mut st, &up, &w)).position(|out| out.spin.1);
+    assert!(ends.is_some() && !st.spinning);
+}

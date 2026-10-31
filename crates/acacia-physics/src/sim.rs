@@ -45,6 +45,8 @@ pub struct TickOutput {
     pub move_vector: [f32; 2],
     /// The client's auto jump held the jump this tick (`Jumping` without the key).
     pub auto_jumping: bool,
+    /// A riptide spin started and ended this tick (`StartSpinAttack`, `StopSpinAttack`).
+    pub spin: (bool, bool),
     pub outcome: Outcome,
 }
 
@@ -82,6 +84,7 @@ fn tick_in<W: WorldView + ?Sized>(st: &mut PlayerState, input: &Input, world: &W
     // The jump the last tick's auto jump look ahead asked for is held this tick.
     // (the jump, not the key: no flight toggle, no key edges)
     let auto_jumping = std::mem::take(&mut st.auto_jump_next) && !input.jump;
+    let (started_on_ground, walled) = (st.on_ground, st.collide_x || st.collide_z);
     st.jumped = false;
     st.bounce = None;
     let stand_fits = !st.swimming || sim.can_fit_height_known(st, st.standing_height) != (false, true);
@@ -99,6 +102,17 @@ fn tick_in<W: WorldView + ?Sized>(st: &mut PlayerState, input: &Input, world: &W
     let pose = PoseSnapshot::take(st);
     st.liquid_box = Some(st.bounding_box());
     let (known, move_vector) = sim.apply_input(st, &frame);
+    let spin = if st.rules == crate::math::Rules::Client {
+        // (a trident launches only in water, TridentItem::releaseUsing)
+        if !env.in_water {
+            st.riptide_launch = 0;
+        }
+        let body_in_water = env.in_water && !sim.eyes_in(st, LiquidKind::Water);
+        spin_attack(st, started_on_ground, walled, body_in_water)
+    } else {
+        st.riptide_launch = 0;
+        (false, false)
+    };
     if st.rules == crate::math::Rules::Client {
         dolphin_scan(st, world);
     }
@@ -131,8 +145,53 @@ fn tick_in<W: WorldView + ?Sized>(st: &mut PlayerState, input: &Input, world: &W
         teleported: outcome == Outcome::Teleport,
         move_vector,
         auto_jumping,
+        spin,
         outcome,
     }
+}
+
+/// The riptide spin as the client runs it, after the sprint is decided: a trident
+/// released this tick launches the player along its look at (level + 1) * 0.75, its rise adjusted on the ground,
+/// and starts the spin; the spin ends on the previous move's wall, after 19 ticks, or from its sixth on the ground.
+/// Returns whether it started and whether it ended this tick.
+fn spin_attack(st: &mut PlayerState, on_ground: bool, walled: bool, body_in_water: bool) -> (bool, bool) {
+    let level = std::mem::take(&mut st.riptide_launch);
+    let mut started = false;
+    if level > 0 {
+        if !st.immobile {
+            let trig = st.rules.trig();
+            let (p, y) = (st.pitch * 0.017_453_292, st.yaw * 0.017_453_292);
+            let (sp, cp) = (trig.table_sin(p), trig.table_cos(p));
+            let (sy, cy) = (trig.table_sin(y), trig.table_cos(y));
+            let (lx, lz) = (-sy * cp, cy * cp);
+            let length = (lz * lz + (sp * sp + lx * lx)).sqrt();
+            let speed = ((level + 1) as f32 * 0.25) * 3.0;
+            let mut impulse = [speed * (lx / length), speed * (-sp / length), speed * (lz / length)];
+            if on_ground {
+                impulse[1] = if body_in_water { (impulse[1] / 0.8) * 0.98 } else { impulse[1] + 0.08 };
+            }
+            let v = st.vel;
+            st.set_vel([v[0] + impulse[0], v[1] + impulse[1], v[2] + impulse[2]]);
+        }
+        st.spinning = true;
+        st.spin_ticks = 0;
+        started = true;
+    }
+    if !st.spinning {
+        st.spin_ticks = 0;
+        return (started, false);
+    }
+    let mut ended = walled;
+    let counted = st.spin_ticks;
+    st.spin_ticks += 1;
+    if counted > 18 || counted >= 5 && on_ground {
+        ended = true;
+    }
+    if ended {
+        st.spinning = false;
+        st.spin_ticks = 0;
+    }
+    (started, ended)
 }
 
 /// Dolphin's Grace as the client finds it, after the pose: swimming, it looks for dolphins within reach of its box

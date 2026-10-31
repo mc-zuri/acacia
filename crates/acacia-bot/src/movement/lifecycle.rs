@@ -45,6 +45,7 @@ impl Movement {
             teleported: false,
             move_vector: [0.0, 0.0],
             auto_jumping: false,
+            spin: (false, false),
             outcome: physics::Outcome::Immobile,
         };
         let edges = super::auth_input::Edges {
