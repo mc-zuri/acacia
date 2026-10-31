@@ -7,18 +7,11 @@ use acacia_client::proto::types::{InputData as F, Vec2f, Vec3f};
 use crate::movement::EYE_HEIGHT;
 use crate::state::{GameState, Pose, Vehicle};
 
-/// Vehicles the vanilla client predicts while it drives them ("Aka, Horse and Boat": Mojang
-/// changelog_776; Geyser `processVehicleInput` adds camels, which are horses on Java, and not llamas).
-const PREDICTED: &[&str] = &[
-    "minecraft:boat",
-    "minecraft:chest_boat",
-    "minecraft:horse",
-    "minecraft:donkey",
-    "minecraft:mule",
-    "minecraft:skeleton_horse",
-    "minecraft:zombie_horse",
-    "minecraft:camel",
-];
+/// Vehicles the vanilla client predicts while it drives them ("Aka, Horse and Boat": Mojang changelog_776).
+/// Not camels, skeleton horses or zombie horses: recorded 1.26.20.4 rides of them
+/// never send
+/// ClientPredictedVehicle, while its boat, horse and donkey rides do.
+const PREDICTED: &[&str] = &["minecraft:boat", "minecraft:chest_boat", "minecraft:horse", "minecraft:donkey", "minecraft:mule"];
 
 /// Where the seated player is this tick.
 #[derive(Debug, Clone, PartialEq)]

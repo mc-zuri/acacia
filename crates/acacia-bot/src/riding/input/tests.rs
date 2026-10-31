@@ -130,3 +130,21 @@ fn leaving_a_seat_puts_the_feet_below_the_eye_but_a_predicted_vehicle_s_position
     let minecart = Seat { position: v(10.0, 65.62, 10.0), predicted: None };
     assert_eq!(minecart.leaving_feet()[1], 65.62 - EYE_HEIGHT);
 }
+
+/// The client predicts a driven boat, horse, donkey or mule, but not a camel, skeleton horse or zombie horse
+/// (recorded 1.26.20.4 rides: those never send ClientPredictedVehicle).
+#[test]
+fn only_boats_and_true_horses_are_predicted() {
+    for (kind, predicted) in [
+        ("minecraft:boat", true),
+        ("minecraft:mule", true),
+        ("minecraft:camel", false),
+        ("minecraft:skeleton_horse", false),
+        ("minecraft:zombie_horse", false),
+    ] {
+        let mut s = state();
+        spawn(&mut s, 7, 70, kind, v(5.0, 62.5, 5.0));
+        link(&mut s, 70, 1);
+        assert_eq!(Seat::of(&s).unwrap().predicted.is_some(), predicted, "{kind}");
+    }
+}
