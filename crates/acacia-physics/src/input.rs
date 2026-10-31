@@ -85,6 +85,9 @@ impl Input {
         // (also on the sneak's release tick, see `apply_input`; not in water, where sneak means sink).
         let slowed = (sneak || st.sneaking) && !in_water;
         let scale = if slowed { sneak_impulse(st, st.ticks_since_can_slowdown + 1) } else { 1.0 };
+        // The vanilla client tests the move after the item-use slowdown too, so using an item ends a sprint
+        // and blocks one (recorded: StopSprinting on the first use tick).
+        let scale = if self.using_item { scale * MAX_CONSUMING_IMPULSE } else { scale };
         let len = self.move_vector[0].hypot(self.move_vector[1]);
         let [strafe, forward] = self.move_vector.map(|c| c / len.max(1.0) * scale);
         let enough = if st.sprinting {
