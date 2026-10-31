@@ -137,3 +137,35 @@ fn a_held_jump_on_a_ladder_climbs_without_a_ground_jump() {
     // Pushing into the plate climbs at the climb speed after the move too.
     assert_eq!(out.delta[1], 0.2);
 }
+
+/// A player gliding at `pitch` along +z from (0.5, y, 0.5) over the floor of `flat()`.
+fn gliding(w: &TestWorld, y: f32, pitch: f32) -> (PlayerState, Input) {
+    let mut st = PlayerState::new([0.5, y, 0.5]);
+    st.equipment.elytra = true;
+    let glide = Input { glide: true, pitch, ..IDLE };
+    tick(&mut st, &IDLE, w);
+    tick(&mut st, &glide, w);
+    assert!(st.gliding);
+    (st, glide)
+}
+
+/// A glide into a wall stops along the blocked axis (recorded client inputs, 1.26.20.4: the
+/// client sends delta z 0 with HorizontalCollision); the clipped move stayed the velocity before.
+#[test]
+fn a_glide_into_a_wall_stops_along_it() {
+    let mut w = flat();
+    w.fill(Some(TestBlock::Stone), [-2, 0, 6], [2, 30, 6]);
+    let (mut st, glide) = gliding(&w, 12.0, 0.0);
+    let hit = (0..40).map(|_| tick(&mut st, &glide, &w)).find(|out| out.horizontal_collision).expect("reaches the wall");
+    assert_eq!(hit.delta[2], 0.0);
+}
+
+/// A glide onto the floor stops falling on the landing tick (recorded: delta y 0 with
+/// VerticalCollision).
+#[test]
+fn a_glide_onto_the_floor_stops_falling() {
+    let w = flat();
+    let (mut st, glide) = gliding(&w, 3.0, 20.0);
+    let landing = (0..40).map(|_| tick(&mut st, &glide, &w)).find(|out| out.vertical_collision).expect("lands");
+    assert_eq!(landing.delta[1], 0.0);
+}

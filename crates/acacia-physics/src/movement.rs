@@ -7,7 +7,7 @@ use crate::math::{BlockPos, block_pos, sub};
 use crate::motion::*;
 use crate::sim::Sim;
 use crate::state::PlayerState;
-use crate::world::{LiquidKind, Traversal, WorldView};
+use crate::world::{BlockPhysics, LiquidKind, Traversal, WorldView};
 
 impl<W: WorldView + ?Sized> Sim<'_, W> {
     /// The vertical traversal the player is in: the feet's block, else scaffolding underfoot or overlapped by the
@@ -223,6 +223,7 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
             return false;
         }
         let old_y = st.pos[1];
+        let old_vel = st.vel;
         if !self.try_collisions(st) {
             return false;
         }
@@ -231,6 +232,10 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
         if stuck {
             st.set_vel([0.0; 3]);
         }
+        // A glide's move settles as a walk's does: a blocked axis stops, a landing bounces or stops (vanilla
+        // client: a glide into a wall sends delta z 0 with HorizontalCollision, a landing delta y 0).
+        let under = st.supporting_block.map_or(BlockPhysics::AIR, |sp| self.w.block(sp));
+        set_post_collision_motion(st, if stuck { [0.0; 3] } else { old_vel }, false, &under, st.gravity);
         self.apply_inside_block_effects(st);
         self.apply_honey_wall_slide(st);
         self.apply_bubble_columns(st);
