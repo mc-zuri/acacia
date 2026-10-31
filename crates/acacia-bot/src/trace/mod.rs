@@ -9,6 +9,7 @@
 //! Integers and floats are little-endian.
 
 mod replay;
+mod follow;
 mod ride;
 
 pub use replay::{replay, replay_with, CorrectionDiff, InputPair, Report, TickDiff, CORRECTION_TOLERANCE};

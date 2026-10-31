@@ -17,6 +17,8 @@ const HORSES: &[&str] = &["minecraft:horse", "minecraft:donkey", "minecraft:mule
 const BOATS: &[&str] = &["minecraft:boat", "minecraft:chest_boat"];
 use crate::state::GameState;
 
+use super::follow::{Follower, PACKET_OFFSET_NS, TICK_NS};
+
 /// Below this squared horizontal move the vehicle counts as standing still.
 const STATIONARY: f32 = 0.000_098_01;
 
@@ -34,10 +36,10 @@ pub(super) struct Rider {
     seated_at: std::collections::VecDeque<Vec3>,
     /// The player left by itself: no seated input until the server's link ends the ride.
     left: bool,
-    /// The boat the player left, a solid the player stands on: (its runtime id, where the client has it, the server's
-    /// position it heads for, steps left). It starts where the client's simulation left it and follows the server's
-    /// moves as the client draws an entity.
-    left_boat: Option<(u64, Vec3, Vec3, u32)>,
+    /// The boat the player left, a solid the player stands on: its runtime id, the client's following of it (which
+    /// starts where the client's simulation left it), and the server's moves (position, completed) and motions since
+    /// the last input.
+    left_boat: Option<(u64, Follower, Vec<(Vec3, bool, bool)>)>,
     /// The last seat the server gave the player: the client keeps it for a vehicle that gives none (a minecart sits
     /// at the boat's 1.02001 of before).
     last_seat: Option<Vec3f>,
@@ -124,8 +126,10 @@ impl Rider {
         };
         let seat = [pos[0] + offset.x, pos[1] + offset.y, pos[2] + offset.z];
         self.left = true;
+        // (the client reset its history the last tick it simulated the boat)
+        let now = self.idle.as_ref().map_or(0, |i| i.last_tick() as i64 * TICK_NS);
         self.left_boat = match (&self.boat, state_vehicle_id) {
-            (Some((_, b)), Some((id, server))) => Some((id, b.pos, server, 0)),
+            (Some((_, b)), Some((id, _))) => Some((id, Follower::resumed(b.pos, b.on_ground, now), Vec::new())),
             _ => None,
         };
         Some(dismount_feet(world, pos, prev, seat).unwrap_or_else(|| stay(sat)))
@@ -202,31 +206,36 @@ impl Rider {
 
     /// The solid boxes of the vehicles the player left: a boat stays where the client had it (minecraft-bedrock-replay-
     /// tests: "a boat it steered stays where the engine had it").
-    pub(super) fn left_solids(&mut self, state: &GameState) -> Vec<Aabb> {
-        let Some((id, pos, to, steps)) = self.left_boat.as_mut() else { return Vec::new() };
-        let Some(e) = state.entities.get(*id) else {
+    pub(super) fn left_solids(&mut self, state: &GameState, tick: u64) -> Vec<Aabb> {
+        let Some((id, follower, events)) = self.left_boat.as_mut() else { return Vec::new() };
+        if state.entities.get(*id).is_none() {
             self.left_boat = None;
             return Vec::new();
-        };
-        // (the colliders are gathered before the tick's step)
+        }
+        // The server's moves since the last input, stamped half a tick before this one, then the colliders as the
+        // tick gathers them (before its step), then the step and the lerp.
+        let now = tick as i64 * TICK_NS;
+        for (v, full, motion) in events.drain(..) {
+            if motion {
+                follower.add_motion(v, now - PACKET_OFFSET_NS);
+            } else {
+                follower.add_move(v, full, now - PACKET_OFFSET_NS);
+            }
+        }
+        let pos = follower.pos;
         let (w, floor) = (acacia_physics::CLIENT_BOAT_WIDTH * 0.5, pos[1] - acacia_physics::CLIENT_BOAT_HEIGHT_OFFSET);
         let bb = Aabb::new(pos[0] - w, floor, pos[2] - w, pos[0] + w, floor + acacia_physics::CLIENT_BOAT_HEIGHT, pos[2] + w);
-        if *steps > 0 {
-            if *steps == 1 {
-                *pos = *to;
-            } else {
-                let t = 1.0 / *steps as f32;
-                pos[2] += (to[2] - pos[2]) * t;
-                pos[0] += (to[0] - pos[0]) * t;
-                pos[1] += (to[1] - pos[1]) * t;
-            }
-            *steps -= 1;
-        }
-        let server = [e.position.x, e.position.y, e.position.z];
-        if *to != server {
-            (*to, *steps) = (server, 3);
-        }
+        follower.tick(now);
         vec![bb]
+    }
+
+    /// The server moved (to `pos`; `full`: its force-completion bit) or set the motion of entity `id`.
+    pub(super) fn entity_event(&mut self, id: u64, v: Vec3, full: bool, motion: bool) {
+        if let Some((left, _, events)) = self.left_boat.as_mut()
+            && *left == id
+        {
+            events.push((v, full, motion));
+        }
     }
 
     /// Steps the drawn vehicle a tick toward the server's position (MovementInterpolation, as

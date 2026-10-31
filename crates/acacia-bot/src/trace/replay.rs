@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use acacia_client::proto::packets::{ClientCacheMissResponse, CorrectPlayerMovePrediction, Interact, InteractActionId, InventoryTransaction, MovePlayer, PlayerAuthInput, SetEntityData, SetEntityMotion};
+use acacia_client::proto::packets::{ClientCacheMissResponse, CorrectPlayerMovePrediction, Interact, InteractActionId, InventoryTransaction, MoveEntity, MoveEntityDelta, MovePlayer, PlayerAuthInput, SetEntityData, SetEntityMotion};
 use acacia_client::{BlobStore, MemoryBlobStore};
 use acacia_client::proto::types::{InputData as F, MetadataFlags1, TransactionTransactionData, TransactionUseItemActionType, Vec3f};
 use acacia_client::proto::Packet;
@@ -243,6 +243,23 @@ pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules)
                     report.corrections.push(CorrectionDiff { tick, mark: mark.clone(), ours: pos, server, delta_err: delta, deltas, sent, explained, blocks });
                 }
                 let _ = movement.apply(p, &state.me());
+                // The server's moves of the boat the player left, as the client follows it.
+                if rules == Rules::Client {
+                    if p.id == MoveEntityDelta::ID
+                        && let Ok(m) = p.decode::<MoveEntityDelta>()
+                        && let Some(e) = state.entities.get(m.runtime_entity_id)
+                    {
+                        rider.entity_event(m.runtime_entity_id, [e.position.x, e.position.y, e.position.z], m.force_completion, false);
+                    } else if p.id == MoveEntity::ID
+                        && let Ok(m) = p.decode::<MoveEntity>()
+                    {
+                        rider.entity_event(m.runtime_entity_id, [m.position.x, m.position.y, m.position.z], false, false);
+                    } else if p.id == SetEntityMotion::ID
+                        && let Ok(m) = p.decode::<SetEntityMotion>()
+                    {
+                        rider.entity_event(m.runtime_entity_id, [m.velocity.x, m.velocity.y, m.velocity.z], false, true);
+                    }
+                }
             }
             Event::Input(body) => {
                 let Ok(rec) = PlayerAuthInput::decode(&mut &body[..]) else { continue };
@@ -312,7 +329,7 @@ pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules)
                     }
                 }
                 if rules == Rules::Client {
-                    let solids = rider.left_solids(&state);
+                    let solids = rider.left_solids(&state, rec.tick);
                     movement.set_solids(solids.clone());
                     movement.set_solids(solids);
                 }
