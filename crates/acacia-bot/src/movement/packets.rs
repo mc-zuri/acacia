@@ -195,8 +195,11 @@ impl Movement {
                         // Soul Speed's boost comes as an addition under the sprint boost's name (operation 0,
                         // recorded: 0.0615 at level 3, current 0.1615): it stays in the value.
                         let boost = a.modifiers.iter().find(|m| m.name == "Sprinting speed boost" && m.operation != 0).map_or(0.0, |m| m.amount);
-                        let value = a.current / (1.0 + boost) - amount("Freeze effect");
-                        let freeze = amount("Freeze effect") / FREEZE_SPEED_MODIFIER;
+                        // The client keeps the freeze in the value, freezing by nothing itself.
+                        let client = self.rules == Rules::Client;
+                        let freeze_amount = if client { 0.0 } else { amount("Freeze effect") };
+                        let value = a.current / (1.0 + boost) - freeze_amount;
+                        let freeze = freeze_amount / FREEZE_SPEED_MODIFIER;
                         tracing::debug!(our_tick = self.tick, server_tick = p.tick, value, freeze, "movement attribute");
                         st.set_movement_attribute(value);
                         self.history.movement_attribute(p.tick, value);

@@ -64,6 +64,11 @@ pub(crate) fn apply_ascendable_movement(st: &mut PlayerState, traversal: Travers
 impl<W: WorldView + ?Sized> Sim<'_, W> {
     /// Powder snow freezing and its slowdown, before travel.
     pub(crate) fn update_freeze(&self, st: &mut PlayerState) {
+        // The client does not freeze by itself: the server's movement attribute carries the freeze's slowdown
+        // (recorded: walking into powder snow at the attribute's speed).
+        if st.rules == crate::math::Rules::Client {
+            return;
+        }
         // Leather boots protect.
         let in_snow = !st.equipment.leather_boots
             && inside_cells(&st.bounding_box()).any(|pos| self.w.block(pos).inside == InsideMovement::PowderSnow);

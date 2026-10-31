@@ -517,3 +517,20 @@ fn the_clients_glide() {
     tick(&mut st, &Input { yaw: -0.000_015_258_789, ..glide }, &w);
     assert_eq!(st.vel, [0.000_161_007_85, -0.278_686_94, 1.678_359_3]);
 }
+
+/// The client does not freeze by itself in powder snow: the server's movement attribute carries the slowdown
+/// (recorded: walking in at the attribute's speed). acacia's BDS rule steps a freeze of its own.
+#[test]
+fn the_client_freezes_by_the_servers_attribute_only() {
+    for (rules, frozen) in [(acacia_physics::Rules::Client, false), (acacia_physics::Rules::LinuxBds, true)] {
+        let mut w = flat();
+        w.fill(Some(TestBlock::PowderSnow), [0, 0, 0], [0, 1, 0]);
+        let mut st = PlayerState::new([0.5, 0.0, 0.5]);
+        st.rules = rules;
+        st.on_ground = true;
+        for _ in 0..20 {
+            tick(&mut st, &IDLE, &w);
+        }
+        assert_eq!(st.freeze > 0.0, frozen, "{rules:?}");
+    }
+}

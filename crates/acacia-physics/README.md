@@ -85,7 +85,8 @@ mismatches there; `tests/bedsim_diff.rs` lists the bedsim scenarios that diverge
   - descends through scaffolding from standing on it, keeping the tick's drag (BDS: gravity on the ground, no
     drag);
   - glides by its own formula, operation for operation (`client_glide`; BDS's is `simulate_glide`), and the bot
-    keeps the look its player gives (no `steady_glide_look`).
+    keeps the look its player gives (no `steady_glide_look`);
+  - freezes in powder snow only by the server's movement attribute (BDS's freeze is stepped here).
 - Corrections (`correction.rs`): BDS keeps its box and never rebuilds it from the position, so after a
   correction of an ulp or so the corrected centre does not say where its faces are, and rebuilding ours from it
   starts a run of ±1-ulp corrections. `PlayerState::apply_small_correction` keeps the faces that, moved by our
