@@ -192,7 +192,10 @@ impl Movement {
                     // boost (multiplying) and freezing (adding), which the simulation applies itself.
                     for a in p.attributes.iter().filter(|a| a.name == "minecraft:movement") {
                         let amount = |name: &str| a.modifiers.iter().find(|m| m.name == name).map_or(0.0, |m| m.amount);
-                        let value = a.current /(1.0 + amount("Sprinting speed boost")) - amount("Freeze effect");
+                        // Soul Speed's boost comes as an addition under the sprint boost's name (operation 0,
+                        // recorded: 0.0615 at level 3, current 0.1615): it stays in the value.
+                        let boost = a.modifiers.iter().find(|m| m.name == "Sprinting speed boost" && m.operation != 0).map_or(0.0, |m| m.amount);
+                        let value = a.current / (1.0 + boost) - amount("Freeze effect");
                         let freeze = amount("Freeze effect") / FREEZE_SPEED_MODIFIER;
                         tracing::debug!(our_tick = self.tick, server_tick = p.tick, value, freeze, "movement attribute");
                         st.set_movement_attribute(value);

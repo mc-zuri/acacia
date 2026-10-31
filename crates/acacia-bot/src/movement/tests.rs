@@ -359,3 +359,36 @@ fn the_clients_spawn_holds_the_player_at_the_respawn() {
     assert_eq!((held.position.y, held.delta.y), (12.0 + EYE_HEIGHT, 0.0));
     assert!(!held.input_data.contains(&InputData::VerticalCollision));
 }
+
+/// Soul Speed's boost arrives as an addition under the sprint boost's name (operation 0): it stays in the movement
+/// speed; the sprint boost proper multiplies and comes off (recorded client inputs: current 0.1615 with
+/// "Sprinting speed boost" adding 0.0615 at Soul Speed III).
+#[test]
+fn an_additive_sprint_named_boost_stays_in_the_movement_speed() {
+    use acacia_client::proto::packets::UpdateAttributes;
+    use acacia_client::proto::types::{PlayerAttributesItem, PlayerAttributesItemModifiersItem};
+    let modifier = |operation, amount| PlayerAttributesItemModifiersItem {
+        id: String::new(),
+        name: "Sprinting speed boost".into(),
+        amount,
+        operation,
+        operand: 2,
+        serializable: false,
+    };
+    for (operation, amount, current, speed) in [(0, 0.061_5, 0.161_5f32, 0.161_5f32), (2, 0.3, 0.13, 0.13 / 1.3)] {
+        let mut m = Movement::new();
+        m.start([0.5, 64.0, 0.5], 0.0, 0.0);
+        let item = PlayerAttributesItem {
+            min: 0.0,
+            max: f32::MAX,
+            current,
+            default_min: 0.0,
+            default_max: f32::MAX,
+            default: 0.1,
+            name: "minecraft:movement".into(),
+            modifiers: vec![modifier(operation, amount)],
+        };
+        m.apply(&raw(&UpdateAttributes { runtime_entity_id: ME.runtime_entity_id, attributes: vec![item], tick: 0 }), &ME).unwrap();
+        assert_eq!(m.physics.as_ref().unwrap().movement_attribute, speed, "operation {operation}");
+    }
+}
