@@ -5,7 +5,7 @@
 //! File: `BTRC` + version byte, then events: kind `u8`, then for a packet `id u32, len u32, body`,
 //! for an input `len u32, body`, for a start `feet [f32; 3], yaw f32, pitch f32`, for a mark
 //! `len u32, utf8`, for equipment five `i32` (depth strider, soul speed, swift sneak, leather boots, elytra), for
-//! loaded nothing.
+//! loaded nothing, for a sent packet as for a packet.
 //! Integers and floats are little-endian.
 
 mod replay;
@@ -32,6 +32,7 @@ const START: u8 = 2;
 const MARK: u8 = 3;
 const EQUIPMENT: u8 = 4;
 const LOADED: u8 = 5;
+const SENT: u8 = 6;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -47,6 +48,8 @@ pub enum Event {
     Equipment(Equipment),
     /// The player left a dimension change's loading: it acknowledged the change and ended its loading screen.
     Loaded,
+    /// A packet the player sent other than its input, in order with the inputs (a firework it used).
+    Sent(RawPacket),
 }
 
 /// Whether an [`ANALYSIS_PACKETS`] packet concerns this runtime id.
@@ -116,6 +119,11 @@ impl Recorder {
                 Ok(())
             }
             Event::Loaded => w.write_all(&[LOADED]),
+            Event::Sent(p) => {
+                w.write_all(&[SENT])?;
+                w.write_all(&p.id.to_le_bytes())?;
+                write_bytes(w, &p.body)
+            }
         }
     }
 }
@@ -174,6 +182,10 @@ fn read_event(r: &mut impl Read, kind: u8) -> io::Result<Event> {
             Event::Equipment(Equipment { depth_strider: v[0], soul_speed: v[1], swift_sneak: v[2], leather_boots: v[3] != 0, elytra: v[4] != 0 })
         }
         LOADED => Event::Loaded,
+        SENT => {
+            let id = read_u32(r)?;
+            Event::Sent(RawPacket { id, sender_subclient: 0, target_subclient: 0, body: read_bytes(r)? })
+        }
         k => return Err(io::Error::new(io::ErrorKind::InvalidData, format!("unknown trace event {k}"))),
     })
 }
@@ -213,6 +225,7 @@ mod tests {
             Event::Packet(RawPacket { id: 7, sender_subclient: 0, target_subclient: 0, body: Bytes::from_static(b"abc") }),
             Event::Input(Bytes::from_static(b"xyz")),
             Event::Loaded,
+            Event::Sent(RawPacket { id: 30, sender_subclient: 0, target_subclient: 0, body: Bytes::from_static(b"use") }),
         ];
         let mut rec = Recorder::create(&path).unwrap();
         events.iter().for_each(|e| rec.write(e));

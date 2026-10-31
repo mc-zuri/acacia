@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use acacia_client::proto::packets::{ClientCacheMissResponse, CorrectPlayerMovePrediction, MovePlayer, PlayerAuthInput, SetEntityData, SetEntityMotion};
+use acacia_client::proto::packets::{ClientCacheMissResponse, CorrectPlayerMovePrediction, InventoryTransaction, MovePlayer, PlayerAuthInput, SetEntityData, SetEntityMotion};
 use acacia_client::{BlobStore, MemoryBlobStore};
-use acacia_client::proto::types::{InputData as F, MetadataFlags1, Vec3f};
+use acacia_client::proto::types::{InputData as F, MetadataFlags1, TransactionTransactionData, TransactionUseItemActionType, Vec3f};
 use acacia_client::proto::Packet;
 use acacia_physics::Vec3;
 
@@ -140,6 +140,17 @@ pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules)
             }
             Event::Start { feet, yaw, pitch } => movement.start(*feet, *yaw, *pitch),
             Event::Loaded => movement.end_loading(),
+            Event::Sent(p) => {
+                // A firework rocket used in the air boosts a glide from the next tick, as the bot predicts its own.
+                if p.id == InventoryTransaction::ID
+                    && let Ok(t) = p.decode::<InventoryTransaction>()
+                    && let TransactionTransactionData::ItemUse(u) = &t.transaction.transaction_data
+                    && u.action_type == TransactionUseItemActionType::ClickAir
+                    && state.items.name(i32::from(u.held_item.network_id)) == Some("minecraft:firework_rocket")
+                {
+                    movement.predict_glide_boost();
+                }
+            }
             Event::Packet(p) => {
                 if p.id == ClientCacheMissResponse::ID
                     && let Ok(r) = p.decode::<ClientCacheMissResponse>()
