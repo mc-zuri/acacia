@@ -120,6 +120,8 @@ pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules)
     world.set_blob_store(blobs.clone());
     let mut movement = Movement::new();
     movement.rules = rules;
+    // A trace with no worn armour recorded (a client's, every packet kept) has it from the inventory, as the bot does.
+    let worn_from_inventory = !events.iter().any(|e| matches!(e, Event::Equipment(_)));
     // Our eye position and velocity per input tick.
     let mut ours: HashMap<u64, (Vec3, Vec3)> = HashMap::new();
     let mut sent: HashMap<u64, (Vec3, Vec3)> = HashMap::new();
@@ -214,6 +216,11 @@ pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules)
                 }
                 movement.align_tick(rec.tick);
                 movement.set_abilities(&state.player);
+                if worn_from_inventory {
+                    let worn = crate::movement::equipment::worn(&state.inventory, &state.items);
+                    movement.set_equipment(worn);
+                    movement.elytra = worn.elytra;
+                }
                 movement.controls = controls_of(&rec, movement.controls.glide, movement.flying());
                 // Traces don't record armour; a glide start means an elytra was worn.
                 movement.elytra |= rec.input_data.contains(&F::StartGliding);
