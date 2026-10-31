@@ -99,6 +99,7 @@ impl Idle {
             jumped: false,
             teleported,
             move_vector: [0.0, 0.0],
+            auto_jumping: false,
             outcome: if teleported { Outcome::Teleport } else { Outcome::Normal },
         };
         let edges = Edges {

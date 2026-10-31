@@ -87,6 +87,8 @@ pub struct Movement {
     pub(crate) rotation_noise: Option<RotationNoise>,
     /// Whose rules the movement follows where the vanilla client and strict Linux BDS differ.
     pub rules: Rules,
+    /// The client's auto jump option (`Rules::Client`).
+    pub auto_jump: bool,
     /// The input scheme `PlayerAuthInput` reports: Touch, the platform online logins claim; a replay of a keyboard
     /// client's recording takes `Mouse`.
     pub input_mode: PlayerAuthInputInputMode,
@@ -131,6 +133,7 @@ impl Movement {
             last_setback: None,
             rotation_noise: None,
             rules: Rules::default(),
+            auto_jump: false,
             input_mode: PlayerAuthInputInputMode::Touch,
             still_ticks: 0,
         }

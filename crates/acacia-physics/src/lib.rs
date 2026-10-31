@@ -6,6 +6,7 @@
 #![allow(clippy::needless_range_loop)]
 
 mod aabb;
+mod auto_jump;
 mod block_effects;
 mod boat;
 mod body;

@@ -72,6 +72,14 @@ fn sneak_impulse(st: &PlayerState, ticks: i32) -> f32 {
     clamp(sneak, 0.0, 1.0)
 }
 
+impl Frame {
+    /// The client's auto jump holds the jump this tick (`auto_jump`), as a held key would, without the key itself.
+    pub(crate) fn hold_jump(&mut self) {
+        self.start_jumping = true;
+        self.jumping = true;
+    }
+}
+
 impl Input {
     /// Mirrors `toInputState` in tools/diffharness/main.go.
     pub(crate) fn frame(&self, st: &PlayerState, env: &Surroundings) -> Frame {

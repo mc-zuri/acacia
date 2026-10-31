@@ -65,7 +65,8 @@ pub(super) fn build(input: &Input, out: &TickOutput, e: &Edges, tick: u64, loade
     set(touch && forward > 0.0 && strafe < 0.0, F::UpRight);
     set(touch && forward < 0.0 && strafe > 0.0, F::DownLeft);
     set(touch && forward < 0.0 && strafe < 0.0, F::DownRight);
-    set(input.jump, F::Jumping);
+    // The client's auto jump holds the jump without the key: Jumping alone (recorded).
+    set(input.jump || out.auto_jumping, F::Jumping);
     set(input.jump, F::JumpDown);
     set(input.jump, F::JumpCurrentRaw);
     set(input.jump, F::WantUp);

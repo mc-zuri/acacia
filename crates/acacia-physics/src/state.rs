@@ -83,6 +83,10 @@ pub struct PlayerState {
     pub dolphin_boost_ticks: i64,
     /// Ticks of swimming until the client next looks for dolphins (`Rules::Client`).
     pub dolphin_scan_ticks: i64,
+    /// The client's auto jump option (`Rules::Client`; see `auto_jump`).
+    pub auto_jump: bool,
+    /// The last tick's look ahead asked for a jump: this tick holds it.
+    pub auto_jump_next: bool,
 
     pub knockback: Option<Vec3>,
     pub pending_teleport: Option<Vec3>,
@@ -182,6 +186,8 @@ impl PlayerState {
             swim_speed_multiplier: 0.0,
             dolphin_boost_ticks: 0,
             dolphin_scan_ticks: DOLPHIN_SCAN_TICKS,
+            auto_jump: false,
+            auto_jump_next: false,
             knockback: None,
             food: 20.0,
             pending_teleport: None,

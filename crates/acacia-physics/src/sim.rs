@@ -43,6 +43,8 @@ pub struct TickOutput {
     pub teleported: bool,
     /// Move vector after sneak/item slowdown (`PlayerAuthInput.move_vector`).
     pub move_vector: [f32; 2],
+    /// The client's auto jump held the jump this tick (`Jumping` without the key).
+    pub auto_jumping: bool,
     pub outcome: Outcome,
 }
 
@@ -77,6 +79,9 @@ pub fn tick<W: WorldView + ?Sized>(st: &mut PlayerState, input: &Input, world: &
 fn tick_in<W: WorldView + ?Sized>(st: &mut PlayerState, input: &Input, world: &W) -> TickOutput {
     let world = &TickCache::new(world, &probe_area(st.bounding_box().extend(st.vel)));
     let sim = Sim { w: world };
+    // The jump the last tick's auto jump look ahead asked for is held this tick.
+    // (the jump, not the key: no flight toggle, no key edges)
+    let auto_jumping = std::mem::take(&mut st.auto_jump_next) && !input.jump;
     st.jumped = false;
     st.bounce = None;
     let stand_fits = !st.swimming || sim.can_fit_height_known(st, st.standing_height) != (false, true);
@@ -86,7 +91,10 @@ fn tick_in<W: WorldView + ?Sized>(st: &mut PlayerState, input: &Input, world: &W
         swim_surfacing: sim.swim_surfacing(st),
         stand_fits,
     };
-    let frame = input.frame(st, &env);
+    let mut frame = input.frame(st, &env);
+    if auto_jumping {
+        frame.hold_jump();
+    }
     sim.prepare_collision_box(st);
     let pose = PoseSnapshot::take(st);
     st.liquid_box = Some(st.bounding_box());
@@ -109,6 +117,9 @@ fn tick_in<W: WorldView + ?Sized>(st: &mut PlayerState, input: &Input, world: &W
         tick_state(st);
     }
     st.sprint_movement_blocked &= outcome == Outcome::Normal;
+    if outcome == Outcome::Normal && st.rules == crate::math::Rules::Client {
+        st.auto_jump_next = crate::auto_jump::need_auto_jump(world, st, move_vector);
+    }
     TickOutput {
         position: st.pos,
         eye_position: st.eye_position(),
@@ -119,6 +130,7 @@ fn tick_in<W: WorldView + ?Sized>(st: &mut PlayerState, input: &Input, world: &W
         jumped: st.jumped,
         teleported: outcome == Outcome::Teleport,
         move_vector,
+        auto_jumping,
         outcome,
     }
 }

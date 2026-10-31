@@ -14,6 +14,7 @@ impl Movement {
         let mut st = PlayerState::new(feet);
         st.effects = self.effects;
         st.rules = self.rules;
+        st.auto_jump = self.auto_jump;
         if let Some(value) = self.carried_attribute.take() {
             st.set_movement_attribute(value);
             // BDS carries the standing state across a dimension change: on the ground with one tick of
@@ -43,6 +44,7 @@ impl Movement {
             jumped: false,
             teleported: false,
             move_vector: [0.0, 0.0],
+            auto_jumping: false,
             outcome: physics::Outcome::Immobile,
         };
         let edges = super::auth_input::Edges {

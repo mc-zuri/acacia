@@ -594,3 +594,23 @@ fn the_client_finds_a_dolphin_every_sixty_ticks_of_swimming() {
     tick(&mut st, &swim, &w);
     assert_eq!((st.dolphin_scan_ticks, st.dolphin_boost_ticks, st.swim_speed_multiplier), (60, 59, 2.0));
 }
+
+/// The client's auto jump: walking at a block one high, the look ahead asks for a jump, held on the next tick
+/// (recorded: Jumping and StartJumping with only Up held). Off, or under the BDS rules, it walks into it.
+#[test]
+fn the_clients_auto_jump_climbs_a_block() {
+    let mut w = flat();
+    w.fill(Some(TestBlock::Stone), [-2, 0, 3], [2, 0, 3]);
+    let walk = Input { move_vector: [0.0, 1.0], ..IDLE };
+    for (rules, on, jumps) in [
+        (acacia_physics::Rules::Client, true, true),
+        (acacia_physics::Rules::Client, false, false),
+        (acacia_physics::Rules::LinuxBds, true, false),
+    ] {
+        let mut st = standing(&w);
+        st.rules = rules;
+        st.auto_jump = on;
+        let auto = (0..40).map(|_| tick(&mut st, &walk, &w)).find(|out| out.auto_jumping);
+        assert_eq!(auto.is_some_and(|out| out.jumped), jumps, "{rules:?} auto jump {on}");
+    }
+}

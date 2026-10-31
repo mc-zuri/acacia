@@ -124,6 +124,8 @@ pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules)
     world.set_blob_store(blobs.clone());
     let mut movement = Movement::new();
     movement.rules = rules;
+    // The recorded clients jump up a block by themselves (their auto jump option).
+    movement.auto_jump = rules == Rules::Client;
     // A trace with no worn armour recorded (a client's, every packet kept) has it from the inventory, as the bot does.
     let worn_from_inventory = !events.iter().any(|e| matches!(e, Event::Equipment(_)));
     // Our eye position and velocity per input tick.
