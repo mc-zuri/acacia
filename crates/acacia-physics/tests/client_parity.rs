@@ -234,3 +234,17 @@ fn a_slow_landing_on_a_bed_does_not_bounce() {
     assert!(out.vertical_collision);
     assert_eq!(out.delta[1], -0.0784);
 }
+
+/// A falling tick that lands and runs into the side of a slab steps onto the slab and settles by what is left of
+/// the fall (vanilla client: down by `requested.y - step.y`). acacia settled only by the raise and
+/// hovered at the starting height, 0.1 over the slab, with on_ground set.
+#[test]
+fn a_falling_step_lands_on_what_it_stepped_onto() {
+    let mut w = flat();
+    w.fill(Some(TestBlock::Slab), [0, 0, 1], [0, 0, 1]);
+    let mut st = PlayerState::new([0.5, 0.6, 0.69]);
+    st.vel = [0.0, -0.7, 0.3];
+    let out = tick(&mut st, &IDLE, &w);
+    assert!(out.on_ground);
+    assert_eq!(out.position[1], 0.5, "on the slab");
+}
