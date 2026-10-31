@@ -106,9 +106,6 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
             speed = ((st.movement_speed * ratio) * ratio) * ratio;
         }
         block_friction *= idle_friction.unwrap_or(1.0);
-        if st.gliding && st.effects.levitation.is_some() && !self.stop_gliding(st) {
-            return false;
-        }
         if st.gliding {
             if st.equipment.elytra && !st.on_ground {
                 return self.glide(st);
@@ -236,6 +233,13 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
         // client: a glide into a wall sends delta z 0 with HorizontalCollision, a landing delta y 0).
         let under = st.supporting_block.map_or(BlockPhysics::AIR, |sp| self.w.block(sp));
         set_post_collision_motion(st, if stuck { [0.0; 3] } else { old_vel }, false, &under, st.gravity);
+        // Levitation does not end a glide: it damps the vertical speed after the move (vanilla client:
+        // it glides on under Levitation I, settling at -0.01393 a tick).
+        if let Some(amp) = st.effects.levitation {
+            let mut v = st.vel;
+            v[1] = v[1] * GLIDE_LEVITATION_DAMP + GLIDE_LEVITATION_PER_LEVEL * (amp + 1) as f32;
+            st.set_vel(v);
+        }
         self.apply_inside_block_effects(st);
         self.apply_honey_wall_slide(st);
         self.apply_bubble_columns(st);

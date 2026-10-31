@@ -17,6 +17,9 @@ pub const CLIMB_SPEED: f32 = 0.2;
 pub const MAX_CONSUMING_IMPULSE: f32 = 0.1225;
 /// The food level at or under which a player that cannot fly does not sprint.
 pub const SPRINT_MAX_FOOD: f32 = 6.0;
+/// Levitation on a glider, after its move: `vy * 0.8 + 0.01 * level` (vanilla client).
+pub const GLIDE_LEVITATION_DAMP: f32 = 0.8;
+pub const GLIDE_LEVITATION_PER_LEVEL: f32 = 0.01;
 pub const MAX_SNEAK_IMPULSE: f32 = 0.3;
 /// The forward input a sprint start needs and the input length keeping one needs (BDS, 1/sqrt 2).
 pub const SPRINT_MIN_IMPULSE: f32 = std::f32::consts::FRAC_1_SQRT_2;

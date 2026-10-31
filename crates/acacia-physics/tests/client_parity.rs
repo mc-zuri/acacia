@@ -169,3 +169,23 @@ fn a_glide_onto_the_floor_stops_falling() {
     let landing = (0..40).map(|_| tick(&mut st, &glide, &w)).find(|out| out.vertical_collision).expect("lands");
     assert_eq!(landing.delta[1], 0.0);
 }
+
+/// Levitation does not end a glide: the client glides on and levitates after the move (`vy * 0.8 + 0.01 *
+/// level`). Seeded with a recorded glide's state on its first tick under Levitation
+/// (1.26.20.4 tick 20, Levitation I), the vertical deltas of the next ticks are the recorded ones to the bit.
+#[test]
+fn levitation_keeps_a_glide_and_damps_its_fall() {
+    let w = flat();
+    let mut st = PlayerState::new([0.5000004, 44.031643 - 1.62001, 1597.1963]);
+    st.vel = [4.4570996e-7, 0.028386556, 0.04646118];
+    st.equipment.elytra = true;
+    st.gliding = true;
+    st.effects.levitation = Some(0);
+    let glide = Input { glide: true, yaw: -1.5258789e-5, ..IDLE };
+    let recorded = [0.016_575_06, 0.007583363, 0.0012388201, -0.0032378891, -0.006396655, -0.008625481];
+    for (n, want) in recorded.into_iter().enumerate() {
+        let out = tick(&mut st, &glide, &w);
+        assert!(st.gliding, "tick {} still gliding", 21 + n);
+        assert_eq!(out.delta[1], want, "tick {}", 21 + n);
+    }
+}
