@@ -73,6 +73,8 @@ pub struct Movement {
     last_collisions: (bool, bool),
     /// Actor flags the server restated (`Rules::Client`): (the tick they apply from, the tick stamped, the flags).
     restated: Vec<(u64, u64, physics::RestatedFlags)>,
+    /// The client's effects' ends (`Rules::Client`): (the effect's id, the last tick it lasts).
+    effect_ends: Vec<(i32, u64)>,
     /// The queued teleport is a BDS one, which applies liquid currents on its hold tick.
     current_on_landing: bool,
     keys: KeyLatch,
@@ -130,6 +132,7 @@ impl Movement {
             loading: None,
             last_collisions: (false, false),
             restated: Vec::new(),
+            effect_ends: Vec::new(),
             current_on_landing: false,
             recorded_want_down: None,
             keys: KeyLatch::default(),
@@ -242,6 +245,8 @@ impl Movement {
             self.still_ticks -= 1;
             (c.forward, c.strafe) = (0.0, 0.0);
         }
+        self.expire_effects(self.tick + 1);
+        let Some(st) = self.physics.as_mut() else { return None };
         let replayed = self.history.apply(st, world);
         // The server's restated actor flags, written where they differ from what the history held on their tick
         // (vanilla client).

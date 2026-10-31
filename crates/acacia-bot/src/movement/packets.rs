@@ -41,9 +41,38 @@ impl Movement {
     ];
 
     /// Tracks the effects that change movement; they also arrive at login, before movement starts.
+    /// Ends the effects whose duration ran out before input tick `tick` (`Rules::Client`).
+    pub(super) fn expire_effects(&mut self, tick: u64) {
+        let ended: Vec<i32> = self.effect_ends.iter().filter(|(_, end)| tick > *end).map(|(id, _)| *id).collect();
+        if ended.is_empty() {
+            return;
+        }
+        self.effect_ends.retain(|(_, end)| tick <= *end);
+        for id in ended {
+            match id {
+                EFFECT_JUMP_BOOST => self.effects.jump_boost = None,
+                EFFECT_LEVITATION => self.effects.levitation = None,
+                EFFECT_SLOW_FALLING => self.effects.slow_falling = false,
+                EFFECT_WEAVING => self.effects.weaving = false,
+                EFFECT_BLINDNESS => self.effects.blindness = false,
+                _ => {}
+            }
+        }
+        if let Some(st) = &mut self.physics {
+            st.effects = self.effects;
+            self.history.effects(tick - 1, self.effects);
+        }
+    }
+
     fn apply_effect(&mut self, p: &MobEffect) {
         let level = (p.event_id != MobEffectEventId::Remove).then_some(p.amplifier);
         tracing::trace!(our_tick = self.tick, server_tick = p.tick, id = p.effect_id, event = ?p.event_id, amplifier = p.amplifier, "effect");
+        // before the server's removal (recorded client inputs:
+        // Levitation stamped for tick t for 40 ticks no longer lifts on t + 41).
+        self.effect_ends.retain(|(id, _)| *id != p.effect_id);
+        if self.rules == Rules::Client && level.is_some() && p.tick != 0 && p.duration >= 0 {
+            self.effect_ends.push((p.effect_id, p.tick + p.duration as u64));
+        }
         match p.effect_id {
             EFFECT_JUMP_BOOST => self.effects.jump_boost = level,
             EFFECT_LEVITATION => self.effects.levitation = level,

@@ -535,3 +535,23 @@ fn the_clients_late_effect_takes_hold_from_its_stamp() {
     assert!(a.position.y > 64.0 + EYE_HEIGHT, "levitating: {:?}", a.position);
     assert_eq!((a.position, a.delta), (b.position, b.delta));
 }
+
+/// The client ends an effect when its duration from its stamp runs out, before the server's removal arrives
+/// (recorded client inputs: Levitation stamped for tick t for 40 ticks no longer lifts on t + 41, its
+/// removal handled before 3043); the BDS rules keep it until the removal.
+#[test]
+fn the_clients_effect_ends_with_its_duration() {
+    use acacia_client::proto::packets::MobEffectEventId;
+    for (rules, ends) in [(Rules::Client, true), (Rules::LinuxBds, false)] {
+        let (world, mut m) = standing_client();
+        m.rules = rules;
+        let stamp = m.tick(&world).unwrap().tick;
+        levitation(&mut m, MobEffectEventId::Add, 3, stamp);
+        for _ in 0..3 {
+            let input = m.tick(&world).unwrap();
+            assert!(input.delta.y > 0.0, "{rules:?} lifts on {}: {:?}", input.tick, input.delta);
+        }
+        let after = m.tick(&world).unwrap();
+        assert_eq!(after.delta.y < 0.0, ends, "{rules:?} on {}: {:?}", after.tick, after.delta);
+    }
+}
