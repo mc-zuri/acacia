@@ -210,6 +210,9 @@ pub(crate) fn simulate_glide(st: &mut PlayerState) {
     if st.vel[1] > GLIDE_FALL_DISTANCE_VELOCITY_THRESHOLD {
         st.fall_distance = 1.0;
     }
+    if st.rules == Rules::Client {
+        return client_glide(st);
+    }
     let radians = PI32 / 180.0;
     let (yaw, pitch) = (st.yaw * radians, st.pitch * radians);
     let yaw_cos = st.rules.trig().table_cos(-yaw - PI32);
@@ -252,6 +255,52 @@ pub(crate) fn simulate_glide(st: &mut PlayerState) {
     v[1] *= 0.98;
     v[2] *= 0.99;
     st.set_vel(v);
+}
+
+/// The client's glide tick from 1.26.20, operation for operation: the lift from the
+/// pitch's cosine and the look's length, fall speed traded for forward speed while descending, the nose-down dive,
+/// steering a tenth of the way toward the entry speed along the look, the firework boost, then the drag. The look
+/// is the table's direction of the rotation.
+fn client_glide(st: &mut PlayerState) {
+    let trig = st.rules.trig();
+    let yaw_radians = st.yaw * -0.017_453_292 + -PI32;
+    let pitch_radians = -0.017_453_292 * st.pitch;
+    let neg_cos_pitch = -trig.table_cos(pitch_radians);
+    let look = [neg_cos_pitch * trig.table_sin(yaw_radians), trig.table_sin(pitch_radians), trig.table_cos(yaw_radians) * neg_cos_pitch];
+    let [mut dx, mut dy, mut dz] = st.vel;
+    let entry_speed = (dx * dx + dz * dz).sqrt();
+    let rad_pitch = st.pitch * 0.017_453_292;
+    let horizontal_sq = look[0] * look[0] + look[2] * look[2];
+    let len_xz = horizontal_sq.sqrt();
+    let len = (look[0] * look[0] + look[1] * look[1] + look[2] * look[2]).sqrt();
+    let cos_pitch = trig.table_cos(rad_pitch);
+    let lift = (1.0f32).min(len / 0.4) * cos_pitch * cos_pitch;
+    let gravity = if st.slow_falling { -SLOW_FALLING_GRAVITY } else { -st.gravity };
+    dy -= (0.75 * lift + -1.0) * gravity;
+    if horizontal_sq > 0.0 && dy < 0.0 {
+        let traded = lift * (-0.1 * dy);
+        dx += look[0] * traded / len_xz;
+        dz += look[2] * traded / len_xz;
+        dy += traded;
+    }
+    if rad_pitch < 0.0 {
+        let dive = trig.table_sin(rad_pitch) * entry_speed * -0.04;
+        dx -= look[0] * dive / len_xz;
+        dz -= dive * look[2] / len_xz;
+        dy += 3.2 * dive;
+    }
+    if horizontal_sq > 0.0 {
+        dx += (look[0] / len_xz * entry_speed - dx) * 0.1;
+        dz += (look[2] / len_xz * entry_speed - dz) * 0.1;
+    }
+    if st.glide_boost_ticks > 0 {
+        let boost_z = (look[2] * 1.5 - dz) * 0.5 + look[2] * 0.1;
+        let boost_y = (look[1] * 1.5 - dy) * 0.5 + look[1] * 0.1;
+        dx += (1.5 * look[0] - dx) * 0.5 + look[0] * 0.1;
+        dy += boost_y;
+        dz += boost_z;
+    }
+    st.set_vel([dx * 0.99, dy * 0.98, dz * 0.99]);
 }
 
 /// Sprint stall: the dominant requested axis barely moved.

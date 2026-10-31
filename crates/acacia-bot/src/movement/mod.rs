@@ -196,7 +196,8 @@ impl Movement {
             (c.yaw, c.pitch) = noise.apply(c.yaw, c.pitch);
         }
         // After the noise, which is wider than the guard's nudge and would put angles back on step edges.
-        if st.gliding {
+        // (a BDS rule: the client looks where its player looks)
+        if st.gliding && self.rules == Rules::LinuxBds {
             (c.yaw, c.pitch) = physics::steady_glide_look(c.yaw, c.pitch);
         }
         if self.still_ticks > 0 {

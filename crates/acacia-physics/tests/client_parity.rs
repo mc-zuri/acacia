@@ -505,3 +505,15 @@ fn the_client_descends_scaffolding_from_its_top() {
     assert_eq!(out.position[1], 14.85);
     assert_eq!(out.delta[1], -0.15 * 0.98);
 }
+
+/// The client's glide, operation for operation (recorded: from delta (0.00015997015,
+/// -0.29395995, 1.6675423) at pitch 8.370514 it reports (0.00016100785, -0.27868694, 1.6783593), to the bit).
+#[test]
+fn the_clients_glide() {
+    let w = flat();
+    let (mut st, glide) = gliding(&w, 100.0, 8.370_514);
+    st.rules = acacia_physics::Rules::Client;
+    st.vel = [0.000_159_970_15, -0.293_959_95, 1.667_542_3];
+    tick(&mut st, &Input { yaw: -0.000_015_258_789, ..glide }, &w);
+    assert_eq!(st.vel, [0.000_161_007_85, -0.278_686_94, 1.678_359_3]);
+}
