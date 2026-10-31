@@ -51,13 +51,30 @@ fn shrink_towards_zero(v: f32) -> f32 {
     }
 }
 
+/// The move the client's sweep is asked for: none with any lane beyond 500 (an infinity), else the velocity, scaled
+/// down to 16 long where longer (the length summed as y, then x, then z).
+pub(crate) fn client_requested_move(vel: Vec3) -> Vec3 {
+    if vel.iter().any(|v| v.abs() > 500.0) {
+        return [0.0; 3];
+    }
+    let length_sq = vel[1] * vel[1] + vel[0] * vel[0] + vel[2] * vel[2];
+    if length_sq <= 16.0 * 16.0 || length_sq.is_nan() {
+        return vel;
+    }
+    let length = length_sq.sqrt();
+    vel.map(|v| v / length * 16.0)
+}
+
 impl<W: WorldView + ?Sized> Sim<'_, W> {
     /// Sweeps Y, X, Z against nearby boxes, tries an auto-step and commits position and flags.
     pub(crate) fn try_collisions(&self, st: &mut PlayerState) -> bool {
         self.prepare_collision_box(st);
         let start = st.bounding_box();
         let mut bb = start;
-        let cur = st.vel;
+        // The client sweeps the velocity capped and clamped to 16 long; an axis the sweep leaves alone keeps the
+        // velocity itself.
+        let vel = st.vel;
+        let cur = if st.rules == crate::math::Rules::Client { client_requested_move(vel) } else { vel };
         let boxes = self.nearby_bboxes(st, &bb.extend(cur));
         // BDS never moves a player out of a box it overlaps (see `push_out`); bedsim only once stuck.
         let one_way = true;
@@ -118,7 +135,7 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
         // vanilla client: walking off at yaw 0.055 reports delta x -0 once the friction stops it).
         for i in 0..3 {
             if coll[i] == cur[i] {
-                coll[i] = cur[i];
+                coll[i] = vel[i];
             }
         }
         st.set_vel(coll);

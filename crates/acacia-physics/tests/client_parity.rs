@@ -792,3 +792,23 @@ fn the_clients_teleport_decides_the_pose_where_it_lands() {
     let out = tick(&mut st, &IDLE, &w);
     assert!(out.teleported && !st.crawling, "stood up where the teleport put it, on its tick");
 }
+
+/// The client sweeps a move longer than 16 scaled down to 16 and keeps the velocity itself on the axes nothing
+/// blocks (recorded client inputs: a correction's delta (17.03, -1.55, -10.40)
+/// moves the player 16 and leaves the delta 0.91 of it); the BDS rules move the whole way.
+#[test]
+fn the_clients_move_is_clamped_to_16_long() {
+    let w = TestWorld::new();
+    let vel = [17.025_581f32, -1.551_795_1, -10.399_853];
+    let length = (vel[1] * vel[1] + vel[0] * vel[0] + vel[2] * vel[2]).sqrt();
+    for (rules, moved) in [(acacia_physics::Rules::Client, vel.map(|v| v / length * 16.0)), (acacia_physics::Rules::LinuxBds, vel)] {
+        let mut st = PlayerState::new([0.5, 100.0, 0.5]);
+        st.rules = rules;
+        st.vel = vel;
+        let before = st.pos;
+        tick(&mut st, &IDLE, &w);
+        let dx = st.pos[0] - before[0];
+        assert!((dx - moved[0]).abs() < 1e-4, "{rules:?}: moved {dx}, expected {}", moved[0]);
+        assert_eq!(st.vel[0], vel[0] * 0.91, "{rules:?}");
+    }
+}
