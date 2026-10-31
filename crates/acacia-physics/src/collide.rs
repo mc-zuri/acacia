@@ -112,6 +112,13 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
         if !self.check_supporting_block(st, cur) {
             return false;
         }
+        // An axis the sweep left alone keeps the velocity asked, a -0 too (summing the axes' clips turned it +0;
+        // vanilla client: walking off at yaw 0.055 reports delta x -0 once the friction stops it).
+        for i in 0..3 {
+            if coll[i] == cur[i] {
+                coll[i] = cur[i];
+            }
+        }
         st.set_vel(coll);
         true
     }

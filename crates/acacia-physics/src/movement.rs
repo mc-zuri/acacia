@@ -25,14 +25,6 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
 
     /// Runs one tick of travel; false when part of the needed world is unknown.
     pub(crate) fn simulate_movement(&self, st: &mut PlayerState) -> bool {
-        let mut vel = st.vel;
-        for v in &mut vel {
-            if v.abs() < 1e-8 {
-                *v = 0.0;
-            }
-        }
-        st.set_vel(vel);
-
         let was_swim_pose = st.swim_pose();
         let grace = DEFAULT_SWIM_WATER_GRACE_TICKS;
         st.swim_water_grace_ticks = st.swim_water_grace_ticks.min(grace);

@@ -361,3 +361,17 @@ fn the_clients_sprint_jump_reads_the_sine_at_the_degrees() {
     let bds = jump_impulse([0.0; 3], 0.42, yaw, true, Trig::LinuxBds);
     assert_eq!(bds[0], -(Trig::LinuxBds.table_entry(-31817) * 0.2));
 }
+
+/// A stopped axis keeps the sign it stopped with: the client flushes a component within 2^-23 by multiplying it by
+/// 0, and neither zeroes tiny velocities at the start of a tick nor rebuilds the velocity from the move's clips
+/// (recorded: yaw 0.055 then idle, delta x -0 from then on, acacia +0 the tick after).
+#[test]
+fn a_stopped_axis_keeps_its_negative_zero() {
+    let w = flat();
+    let mut st = standing(&w);
+    st.vel = [-0.0, st.vel[1], 1e-5];
+    for _ in 0..3 {
+        tick(&mut st, &IDLE, &w);
+        assert_eq!(st.vel[0].to_bits(), (-0.0f32).to_bits());
+    }
+}

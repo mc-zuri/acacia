@@ -67,6 +67,8 @@ mismatches there; `tests/bedsim_diff.rs` lists the bedsim scenarios that diverge
 - Walk acceleration (`motion::move_relative`) rotates the impulse with libm `sinf`/`cosf` (glibc's, `sinf.rs`, by default)
   instead of bedsim's chewxy/math32 `Sin`/`Cos`, and in BDS's order: impulse times speed factor first, then
   `x*cos - z*sin`, `x*sin + z*cos` (docs/DESIGN.md "Off-axis ulp corrections").
+- No velocity is zeroed for being under 1e-8 at the start of a tick (bedsim does), and an axis the move's sweep
+  left alone keeps the velocity asked: a stopped axis keeps its -0, as the vanilla client reports it.
 - `PlayerState::trig` picks whose `sinf`/`cosf` the table and the walk take: `Trig::LinuxBds` (above, the
   default) or `Trig::Client`, the vanilla Windows client's since 1.26.20 (AMD win-libm's FMA3 routines,
   `client_sincos.rs`; its table differs from glibc's in 872 entries), whose sprint jump also reads the boost's
