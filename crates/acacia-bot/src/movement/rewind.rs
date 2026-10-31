@@ -162,6 +162,14 @@ impl History {
         self.freezes.at(tick)
     }
 
+    /// Simulates input tick `tick` and the ticks after it again on the next tick, if kept (an effect stamped for the
+    /// tick before: the client takes it from there).
+    pub(super) fn rewind_from(&mut self, tick: u64) {
+        if self.entries.iter().any(|e| e.tick + 1 == tick) {
+            self.knocked = Some(self.knocked.map_or(tick, |k| k.min(tick)));
+        }
+    }
+
     pub(super) fn effects(&mut self, tick: u64, effects: Effects) {
         self.effects.push(tick, effects, self.entries.front().map_or(0, |e| e.tick));
     }

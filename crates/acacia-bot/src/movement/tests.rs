@@ -495,3 +495,43 @@ fn the_servers_restated_crawl_is_bit_50_and_the_client_crawls_again() {
     m.apply(&raw(&not_crawling), &ME).unwrap();
     assert!(m.tick(&world).unwrap().input_data.contains(&InputData::StartCrawling), "written off, crawled again");
 }
+
+fn levitation(m: &mut Movement, event_id: acacia_client::proto::packets::MobEffectEventId, duration: i32, tick: u64) {
+    use acacia_client::proto::packets::MobEffect;
+    let effect = MobEffect { runtime_entity_id: ME.runtime_entity_id, event_id, effect_id: 24, amplifier: 0, particles: false, duration, tick, ambient: false };
+    m.apply(&raw(&effect), &ME).unwrap();
+}
+
+fn standing_client() -> (acacia_physics::test_world::TestWorld, Movement) {
+    use acacia_physics::test_world::{TestBlock, TestWorld};
+    let mut world = TestWorld::new();
+    world.fill(Some(TestBlock::Stone), [-5, 63, -5], [5, 63, 5]);
+    let mut m = Movement::new();
+    m.rules = Rules::Client;
+    m.start([0.5, 64.0, 0.5], 0.0, 0.0);
+    (world, m)
+}
+
+/// The client takes an effect from the tick after its stamp, simulating the ticks since again: a Levitation that
+/// arrives late lifts the player as one that arrived in time (recorded client inputs: Levitation
+/// stamped 3001, handled before input 3004, lifts from 3002).
+#[test]
+fn the_clients_late_effect_takes_hold_from_its_stamp() {
+    use acacia_client::proto::packets::MobEffectEventId;
+    let (world, mut timely) = standing_client();
+    let (_, mut late) = standing_client();
+    let mut stamp = 0;
+    for _ in 0..2 {
+        stamp = timely.tick(&world).unwrap().tick;
+        late.tick(&world);
+    }
+    levitation(&mut timely, MobEffectEventId::Add, 200, stamp);
+    for _ in 0..3 {
+        timely.tick(&world);
+        late.tick(&world);
+    }
+    levitation(&mut late, MobEffectEventId::Add, 200, stamp);
+    let (a, b) = (timely.tick(&world).unwrap(), late.tick(&world).unwrap());
+    assert!(a.position.y > 64.0 + EYE_HEIGHT, "levitating: {:?}", a.position);
+    assert_eq!((a.position, a.delta), (b.position, b.delta));
+}

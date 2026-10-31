@@ -56,6 +56,11 @@ impl Movement {
         if let Some(st) = &mut self.physics {
             st.effects = self.effects;
             self.history.effects(p.tick, self.effects);
+            // The client takes an effect from the tick after its stamp, simulating the ticks since again
+            // (recorded client inputs: Levitation stamped for tick t lifts from t + 1).
+            if self.rules == Rules::Client && p.tick != 0 && p.tick < self.tick {
+                self.history.rewind_from(p.tick + 1);
+            }
         }
     }
 
