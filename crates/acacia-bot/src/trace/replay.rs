@@ -80,6 +80,16 @@ pub struct Report {
     /// Ticks off the recording by more than the tolerance.
     pub diverged: Vec<TickDiff>,
     pub corrections: Vec<CorrectionDiff>,
+    /// Every replayed tick's input next to the recorded one, for comparing whole packets.
+    pub inputs: Vec<InputPair>,
+}
+
+/// The `PlayerAuthInput` a replayed tick sends and the one the trace recorded for it.
+#[derive(Debug, Clone)]
+pub struct InputPair {
+    pub mark: Option<String>,
+    pub ours: PlayerAuthInput,
+    pub recorded: PlayerAuthInput,
 }
 
 impl Report {
@@ -199,6 +209,7 @@ pub fn replay(events: &[Event], tolerance: f32, resync: bool) -> Report {
                 last_tick = out.tick;
                 report.ticks += 1;
                 let delta_err = dist(vec3(&out.delta), vec3(&rec.delta));
+                report.inputs.push(InputPair { mark: mark.clone(), ours: out.clone(), recorded: rec.clone() });
                 if dist(pos, recorded) > tolerance || delta_err > tolerance {
                     let blocks = nearby_blocks(&world, feet(recorded));
                     report.diverged.push(TickDiff { tick: out.tick, mark: mark.clone(), ours: pos, recorded, delta_err, blocks, near_event: false });

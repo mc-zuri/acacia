@@ -41,3 +41,14 @@ fn replayed_traces_keep_their_mismatch_counts() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// Each replayed tick keeps the input it sends next to the recorded one, for whole-packet comparison
+/// (a replay compares them byte for byte against vanilla client recordings).
+#[test]
+fn replay_pairs_every_tick_with_its_recorded_input() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/traces");
+    let events = trace::read(&dir.join("drills-flight.btrc.gz")).unwrap();
+    let report = trace::replay(&events, 1e-4, false);
+    assert_eq!(report.inputs.len(), report.ticks);
+    assert!(report.inputs.iter().all(|p| p.ours.tick == p.recorded.tick));
+}
