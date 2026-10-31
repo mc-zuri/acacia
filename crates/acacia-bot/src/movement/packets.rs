@@ -17,6 +17,8 @@ use crate::state::Me;
 
 /// `Respawn` state carrying the position the player respawns at.
 const RESPAWN_READY: u8 = 1;
+/// The crawl's bit in an actor's extended flags word.
+const CRAWLING_BIT: u32 = 50;
 /// `MobEffect` ids of the effects that change movement (Speed and Slowness come through the movement attribute).
 const EFFECT_JUMP_BOOST: i32 = 8;
 const EFFECT_BLINDNESS: i32 = 15;
@@ -122,14 +124,19 @@ impl Movement {
                             flags.swimming = has(MetadataFlags1::SWIMMING);
                             flags.gliding = has(MetadataFlags1::GLIDING);
                         }
+                        // The crawl is bit 50 of the extended word (recorded client inputs: 0x4200002000200
+                        // crawling, 0x200002000200 not; acacia-proto's CRAWLING names bit 49).
+                        MetadataDictionaryItemValue::FlagsExtended(f) => {
+                            flags.crawling = Some(f.0 & (1i64 << CRAWLING_BIT) != 0);
+                        }
                         _ => {}
                     }
                 }
-                // The client takes them on the tick after the one it handles them on (recorded: a swim,
-                // restarted every few ticks the server ends it).
-                // (The crawl flag's bit in the extended word is unsettled: left out.)
+                // The client takes them on the tick after the one it handles them on, the next input's
+                // (recorded: a swim and a crawl,
+                // restarted every few ticks the server ends them).
                 if flags != physics::RestatedFlags::default() {
-                    self.restated.push((self.tick + 2, d.tick, flags));
+                    self.restated.push((self.tick + 1, d.tick, flags));
                 }
             }
             MovePlayer::ID => {

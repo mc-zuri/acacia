@@ -105,6 +105,11 @@ impl History {
         self.newest = self.newest.max(tick);
     }
 
+    /// The state at the end of `tick`, while kept, to change.
+    pub(super) fn state_at_mut(&mut self, tick: u64) -> Option<&mut PlayerState> {
+        self.entries.iter_mut().find(|e| e.tick == tick).map(|e| &mut e.after)
+    }
+
     /// The state at the end of `tick`, while kept.
     pub(super) fn state_at(&self, tick: u64) -> Option<&PlayerState> {
         self.entries.iter().find(|e| e.tick == tick).map(|e| &e.after)

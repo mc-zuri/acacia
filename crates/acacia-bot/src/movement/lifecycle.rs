@@ -56,6 +56,7 @@ impl Movement {
             swim: (false, false),
             glide: (false, false),
             fly: (false, false),
+            crawl: (false, false),
             sneaking: false,
             sprinting: false,
             sprint_key: false,

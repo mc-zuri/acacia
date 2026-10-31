@@ -394,7 +394,7 @@ fn an_additive_sprint_named_boost_stays_in_the_movement_speed() {
 }
 
 /// Following the client, the server's restated actor flags are written over the player's own where they differ from
-/// what the history held on the tick they are stamped for, from the tick after the one they are handled on: a sprint
+/// what the history held on the tick they are stamped for, from the next input's tick: a sprint
 /// the server ends stops, and the key held starts it again (recorded: StartSprinting and StartSwimming
 /// again every few ticks). Flags that agree with the history change nothing.
 #[test]
@@ -431,13 +431,11 @@ fn the_servers_restated_sprint_ends_the_clients_where_it_differs() {
     assert!(m.sprinting());
     // Agreeing with the history: nothing.
     m.apply(&restated(last, MetadataFlags1::SPRINTING), &ME).unwrap();
-    m.tick(&world);
     let agreed = m.tick(&world).unwrap();
     assert!(m.sprinting() && !agreed.input_data.contains(&InputData::StartSprinting));
-    // Ending the sprint: written on the tick after the next, which the held key starts again.
+    // Ending the sprint: written at the start of the next tick, whose held key starts it again.
     let ends = m.tick(&world).unwrap().tick;
     m.apply(&restated(ends, MetadataFlags1(0)), &ME).unwrap();
-    assert!(!m.tick(&world).unwrap().input_data.contains(&InputData::StartSprinting));
     assert!(m.tick(&world).unwrap().input_data.contains(&InputData::StartSprinting));
 }
 
@@ -461,4 +459,39 @@ fn a_keyboard_reports_its_sneak_key_while_flying() {
         assert_eq!(p.input_data.contains(&F::Sneaking), reported, "{mode:?}");
         assert_eq!(p.input_data.contains(&F::SneakPressedRaw), reported, "{mode:?}");
     }
+}
+
+/// The crawl is bit 50 of the extended flags word (recorded client inputs: 0x4200002000200 crawling,
+/// 0x200002000200 not): the server ending a client's crawl it is held in writes it off, and the client, still
+/// blocked overhead, starts it again, reporting StartCrawling (the client's own crawl edges).
+#[test]
+fn the_servers_restated_crawl_is_bit_50_and_the_client_crawls_again() {
+    use acacia_client::proto::packets::SetEntityData;
+    use acacia_client::proto::types::{
+        EntityProperties, InputData, MetadataDictionaryItem, MetadataDictionaryItemKey, MetadataDictionaryItemType,
+        MetadataDictionaryItemValue, MetadataFlags2,
+    };
+    use acacia_physics::test_world::{TestBlock, TestWorld};
+    let mut world = TestWorld::new();
+    world.fill(Some(TestBlock::Stone), [-5, 63, -5], [5, 63, 5]);
+    world.fill(Some(TestBlock::Stone), [-5, 65, -5], [5, 65, 5]);
+    let mut m = Movement::new();
+    m.rules = Rules::Client;
+    m.start([0.5, 64.0, 0.5], 0.0, 0.0);
+    let first = m.tick(&world).unwrap();
+    assert!(first.input_data.contains(&InputData::StartCrawling), "a block a metre up: crawl");
+    let last = m.tick(&world).unwrap().tick;
+    let not_crawling = SetEntityData {
+        runtime_entity_id: ME.runtime_entity_id,
+        metadata: vec![MetadataDictionaryItem {
+            key: MetadataDictionaryItemKey::FlagsExtended,
+            r#type: MetadataDictionaryItemType::Long,
+            legacy_type: 7,
+            value: MetadataDictionaryItemValue::FlagsExtended(MetadataFlags2(0x2000_0200_0200)),
+        }],
+        properties: EntityProperties { ints: vec![], floats: vec![] },
+        tick: last,
+    };
+    m.apply(&raw(&not_crawling), &ME).unwrap();
+    assert!(m.tick(&world).unwrap().input_data.contains(&InputData::StartCrawling), "written off, crawled again");
 }

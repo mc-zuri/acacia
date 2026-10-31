@@ -249,13 +249,20 @@ impl Movement {
         for (_, stamped, flags) in self.restated.extract_if(.., |(at, _, _)| *at <= next) {
             let known = self.history.state_at(stamped);
             let differs = |value: Option<bool>, held: fn(&PlayerState) -> bool| value.filter(|v| known.is_none_or(|k| held(k) != *v));
-            st.restate_flags(physics::RestatedFlags {
+            let changed = physics::RestatedFlags {
                 sprinting: differs(flags.sprinting, |k| k.sprinting),
                 sneaking: differs(flags.sneaking, |k| k.sneaking),
                 swimming: differs(flags.swimming, |k| k.swimming),
                 gliding: differs(flags.gliding, |k| k.gliding),
                 crawling: differs(flags.crawling, |k| k.crawling),
-            });
+            };
+            st.restate_flags(changed);
+            // What is written stands for the start of this tick: the frame of the last, which a later restatement
+            // is compared with.
+            if let Some(frame) = self.history.state_at_mut(self.tick)
+            {
+                frame.restate_flags(changed);
+            }
         }
         if replayed > 0 {
             tracing::debug!(tick = self.tick, replayed, "rewound");
@@ -268,6 +275,7 @@ impl Movement {
         let input = self.keys.advance(&c, st, world, self.using_item, self.recorded_want_down.unwrap_or(c.sneak));
         let jump = input.jump;
         let (was_sprinting, was_sneaking, was_swimming, was_gliding) = (st.sprinting, st.sneaking, st.swimming, st.gliding);
+        let was_crawling = st.crawling;
         let was_flying = st.flight.flying;
         let knockback = st.knockback;
         st.equipment.elytra = self.elytra;
@@ -295,6 +303,7 @@ impl Movement {
             swim: (st.swimming && !was_swimming, !st.swimming && was_swimming),
             glide: (st.gliding && !was_gliding, !st.gliding && was_gliding),
             fly: (st.flight.flying && !was_flying, !st.flight.flying && was_flying),
+            crawl: (st.crawling && !was_crawling, !st.crawling && was_crawling),
             sneaking: st.sneaking,
             sprinting: st.sprinting,
             sprint_key: c.sprint,
