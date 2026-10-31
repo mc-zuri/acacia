@@ -440,3 +440,25 @@ fn the_servers_restated_sprint_ends_the_clients_where_it_differs() {
     assert!(!m.tick(&world).unwrap().input_data.contains(&InputData::StartSprinting));
     assert!(m.tick(&world).unwrap().input_data.contains(&InputData::StartSprinting));
 }
+
+/// A keyboard client reports its sneak key as Sneaking and the key's own raw edges, sneaking or not: flying, the key
+/// only descends, yet the client sends Sneaking and SneakPressedRaw (recorded). A touch player's are the
+/// sneak's.
+#[test]
+fn a_keyboard_reports_its_sneak_key_while_flying() {
+    use acacia_client::proto::types::InputData as F;
+    let world = acacia_physics::test_world::TestWorld::new();
+    for (mode, reported) in [(PlayerAuthInputInputMode::Mouse, true), (PlayerAuthInputInputMode::Touch, false)] {
+        let mut m = Movement::new();
+        m.input_mode = mode;
+        m.start([0.5, 100.0, 0.5], 0.0, 0.0);
+        m.physics.as_mut().unwrap().flight.flying = true;
+        m.physics.as_mut().unwrap().flight.may_fly = true;
+        m.tick(&world);
+        m.controls = Controls { sneak: true, ..Controls::default() };
+        let p = m.tick(&world).unwrap();
+        assert!(!m.sneaking());
+        assert_eq!(p.input_data.contains(&F::Sneaking), reported, "{mode:?}");
+        assert_eq!(p.input_data.contains(&F::SneakPressedRaw), reported, "{mode:?}");
+    }
+}

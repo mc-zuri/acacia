@@ -60,6 +60,8 @@ pub struct Movement {
     physics: Option<PlayerState>,
     tick: u64,
     prev_jump: bool,
+    /// The sneak key last tick, for its raw edges.
+    prev_sneak_key: bool,
     /// A teleport superseded by its correction still needs `HandledTeleport` sent.
     ack_teleport: bool,
     /// A dimension loading (`Rules::Client`): from the change until the client acknowledged it and left its loading
@@ -119,6 +121,7 @@ impl Movement {
             physics: None,
             tick: 0,
             prev_jump: false,
+            prev_sneak_key: false,
             ack_teleport: false,
             loading: None,
             last_collisions: (false, false),
@@ -266,6 +269,7 @@ impl Movement {
                 !st.sprinting && was_sprinting || st.sprint_start_cancelled,
             ),
             sneak: (st.sneaking && !was_sneaking, !st.sneaking && was_sneaking),
+            sneak_key: (input.sneak && !self.prev_sneak_key, !input.sneak && self.prev_sneak_key),
             jump: (jump && !self.prev_jump, !jump && self.prev_jump),
             swim: (st.swimming && !was_swimming, !st.swimming && was_swimming),
             glide: (st.gliding && !was_gliding, !st.gliding && was_gliding),
@@ -275,6 +279,7 @@ impl Movement {
             sprint_key: c.sprint,
         };
         self.prev_jump = jump;
+        self.prev_sneak_key = input.sneak;
         self.tick += 1;
         self.history.record(self.tick, input, knockback, st, solids, dolphins);
         // Movement starts only after the bot has left the loading screen (bot.rs).

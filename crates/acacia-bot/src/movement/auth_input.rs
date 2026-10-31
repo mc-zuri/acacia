@@ -13,6 +13,8 @@ use super::EYE_HEIGHT;
 pub(super) struct Edges {
     pub sprint: (bool, bool),
     pub sneak: (bool, bool),
+    /// The sneak key's own press and release.
+    pub sneak_key: (bool, bool),
     pub jump: (bool, bool),
     pub swim: (bool, bool),
     pub glide: (bool, bool),
@@ -73,14 +75,18 @@ pub(super) fn build(input: &Input, out: &TickOutput, e: &Edges, tick: u64, loade
     set(e.jump.0, F::JumpPressedRaw);
     set(e.jump.1, F::JumpReleasedRaw);
     set(out.jumped, F::StartJumping);
-    set(e.sneaking, F::Sneaking);
+    // A keyboard client reports its sneak key and the key's raw edges, sneaking or not (recorded: flying,
+    // Sneaking and SneakPressedRaw with the key, no StartSneaking); a touch player's are the sneak's.
+    let keyboard = mode == PlayerAuthInputInputMode::Mouse;
+    let raw = if keyboard { e.sneak_key } else { e.sneak };
+    set(if keyboard { input.sneak } else { e.sneaking }, F::Sneaking);
     set(input.sneak, F::SneakDown);
     set(input.sneak, F::SneakCurrentRaw);
     set(input.want_down, F::WantDown);
     set(e.sneak.0, F::StartSneaking);
-    set(e.sneak.0, F::SneakPressedRaw);
+    set(raw.0, F::SneakPressedRaw);
     set(e.sneak.1, F::StopSneaking);
-    set(e.sneak.1, F::SneakReleasedRaw);
+    set(raw.1, F::SneakReleasedRaw);
     // Mouse clients send the held key here (vanilla keyboard client: under Blindness it reports Sprinting
     // with no sprint); for a Touch player BDS reads it as the sprint state itself (it ends the sprint when it drops
     // and starts one, even sneaking, when it appears). The swim trigger needs it on a swim start sent with a

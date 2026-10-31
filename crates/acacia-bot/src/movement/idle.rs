@@ -105,6 +105,7 @@ impl Idle {
         let edges = Edges {
             sprint: (false, false),
             sneak: (false, false),
+            sneak_key: (false, false),
             jump: (false, false),
             swim: (false, false),
             glide: (false, false),
