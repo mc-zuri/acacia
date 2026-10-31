@@ -103,7 +103,10 @@ mismatches there; `tests/bedsim_diff.rs` lists the bedsim scenarios that diverge
   - ends a swimmer's sprint only out of water: a swim the released key ends stops its sprint a tick later;
   - moves nothing on the first tick of a rebuilt box (a dismount, `PlayerState::skip_move`): the land's gravity
     only, no collision;
-  - steers a horse with its own lerp and wraps, and pitches it to half the rider's pitch wrapped.
+  - steers a horse with its own lerp and wraps, and pitches it to half the rider's pitch wrapped;
+  - predicts the boat it steers with its own model (`ClientBoat`, client_boat.rs): paddles, friction, turn and
+    thrust, a step-less sweep, bubble columns, then buoyancy whose wave timer takes the big-wave roll the client
+    drew (the caller gives it). Not yet: a flowing liquid's push, honey.
 - Corrections (`correction.rs`): BDS keeps its box and never rebuilds it from the position, so after a
   correction of an ulp or so the corrected centre does not say where its faces are, and rebuilding ours from it
   starts a run of ±1-ulp corrections. `PlayerState::apply_small_correction` keeps the faces that, moved by our
