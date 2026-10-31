@@ -87,10 +87,12 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
             }
         }
 
-        // An axis the box did not move on keeps its position: a snapped box's centre is not it (see `pose`).
+        // An axis the box did not move on keeps its position: a snapped box's centre is not it (see `pose`). The
+        // client's position is the box's centre always (a box rebuilt at x after a teleport reports its centre, an
+        // ulp off x: recorded client inputs).
         let mut end = centre(&bb);
         for i in [0, 2] {
-            if bb.min[i] == start.min[i] && bb.max[i] == start.max[i] {
+            if st.rules == crate::math::Rules::LinuxBds && bb.min[i] == start.min[i] && bb.max[i] == start.max[i] {
                 end[i] = st.pos[i];
             }
         }

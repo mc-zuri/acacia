@@ -627,3 +627,19 @@ fn the_clients_teleport_tick_takes_a_bubble_columns_push() {
     assert!(out.teleported);
     assert_eq!((out.position[1], out.delta[1]), (5.0, 0.12));
 }
+
+/// The client's position is its box's centre, also on an axis the box did not move along: placed at x -0.082, its
+/// box (x ± 0.3) centres an ulp off, -0.08200001 (recorded client inputs). acacia's BDS rule keeps
+/// the position on an axis that did not move.
+#[test]
+fn the_clients_position_is_its_boxs_centre() {
+    for (rules, x) in [(acacia_physics::Rules::Client, -0.082_000_01), (acacia_physics::Rules::LinuxBds, -0.082)] {
+        let w = flat();
+        let mut st = standing(&w);
+        st.rules = rules;
+        st.queue_teleport([-0.082, 0.0, 0.5]);
+        tick(&mut st, &IDLE, &w);
+        tick(&mut st, &IDLE, &w);
+        assert_eq!(st.pos[0], x, "{rules:?}");
+    }
+}
