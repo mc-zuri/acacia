@@ -3,7 +3,7 @@
 use crate::block_effects::{apply_ascendable_movement, apply_stuck_speed_multiplier};
 use crate::collide::overlapped_cells;
 use crate::constants::*;
-use crate::math::{BlockPos, block_pos, sub};
+use crate::math::{BlockPos, Rules, block_pos, sub};
 use crate::motion::*;
 use crate::sim::Sim;
 use crate::state::PlayerState;
@@ -110,12 +110,20 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
             }
         }
 
-        move_relative(st, speed);
         let traversal = self.traversal(st);
         let inside = self.w.block(block_pos(st.pos));
         // Scaffolding's climb replaces the jump outright, sprint boost included (BDS fuzz); so does a ladder's or
         // vine's held jump (vanilla client: it climbs with no ground jump, StartJumping or sprint boost).
-        if traversal != Traversal::Scaffolding && !(inside.climbable && st.effective_jumping) {
+        let jumps = traversal != Traversal::Scaffolding && !(inside.climbable && st.effective_jumping);
+        // The client jumps before the input's push, so the sprint boost and the push add to x and z in that order
+        // (recorded: an ulp of delta z on the jump tick). Strict BDS fits the push first (live, DESIGN.md
+        // "Off-axis ulp corrections": the boost first raised the mismatches).
+        let jump_first = st.rules == Rules::Client;
+        if jumps && jump_first {
+            self.attempt_jump(st);
+        }
+        move_relative(st, speed);
+        if jumps && !jump_first {
             self.attempt_jump(st);
         }
         let scaffold_descend = apply_ascendable_movement(st, traversal);

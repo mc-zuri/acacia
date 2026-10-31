@@ -390,3 +390,17 @@ fn the_clients_slime_bounce() {
     assert_eq!(st.vel[1], 0.284_452_05);
     assert_eq!(st.pos[1], 12.0);
 }
+
+/// The client jumps before the input's push: on a sprint jump the boost reaches x and z first (recorded:
+/// tick 562: from delta z 0.06956035 at yaw -0.07144165 it reports 0.2167402; the push first gives an ulp more).
+#[test]
+fn the_clients_sprint_jump_boosts_before_the_push() {
+    let w = flat();
+    let mut st = PlayerState::new([0.500_158_85, 0.0, 30.627_4 - 30.0]);
+    st.rules = acacia_physics::Rules::Client;
+    st.on_ground = true;
+    st.vel = [0.000_086_734_29, -0.0784, 0.069_560_35];
+    tick(&mut st, &Input { yaw: -0.071_441_65, jump: true, ..SPRINT }, &w);
+    assert_eq!(st.vel[2].to_bits(), 0.216_740_2f32.to_bits());
+    assert_eq!(st.vel[0], 0.000_270_184_68);
+}

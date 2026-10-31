@@ -76,7 +76,8 @@ mismatches there; `tests/bedsim_diff.rs` lists the bedsim scenarios that diverge
     differs from glibc's in 872 entries), and reads the sprint jump's sine at the index of the degrees,
     `yaw * 182.04443`;
   - bounces on slime with the speed the tick started with, correcting that tick's gravity as on a bed, and adds
-    the restitution to x and z (a -0 turns +0).
+    the restitution to x and z (a -0 turns +0);
+  - jumps before the input's push, so a sprint jump's boost reaches x and z first (BDS fits the push first).
 - Corrections (`correction.rs`): BDS keeps its box and never rebuilds it from the position, so after a
   correction of an ulp or so the corrected centre does not say where its faces are, and rebuilding ours from it
   starts a run of ±1-ulp corrections. `PlayerState::apply_small_correction` keeps the faces that, moved by our
