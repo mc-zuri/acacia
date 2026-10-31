@@ -5,8 +5,8 @@
 mod boat;
 mod exit;
 mod horse;
-mod input;
-mod keys;
+pub(crate) mod input;
+pub(crate) mod keys;
 mod tick;
 
 pub(crate) use exit::{Mount, STILL_SQ};

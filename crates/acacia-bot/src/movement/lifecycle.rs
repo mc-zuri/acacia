@@ -98,6 +98,16 @@ impl Movement {
         }
     }
 
+    /// The player stepped off a vehicle onto `feet` (the client's dismount) after input `tick`: at rest, on the
+    /// ground, its box rebuilt, so the next tick moves nothing (`PlayerState::skip_move`).
+    pub(crate) fn dismounted(&mut self, tick: u64, feet: Vec3) {
+        if let Some(st) = &mut self.physics {
+            st.apply_correction(feet, [0.0; 3], true);
+            st.skip_move = true;
+            self.tick = tick;
+        }
+    }
+
     /// Numbers the next simulated tick `tick`: a real client's tick counter can skip (replay only).
     pub(crate) fn align_tick(&mut self, tick: u64) {
         self.tick = tick.saturating_sub(1);

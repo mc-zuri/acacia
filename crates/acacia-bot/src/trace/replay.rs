@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use acacia_client::proto::packets::{ClientCacheMissResponse, CorrectPlayerMovePrediction, InventoryTransaction, MovePlayer, PlayerAuthInput, SetEntityData, SetEntityMotion};
+use acacia_client::proto::packets::{ClientCacheMissResponse, CorrectPlayerMovePrediction, Interact, InteractActionId, InventoryTransaction, MovePlayer, PlayerAuthInput, SetEntityData, SetEntityMotion};
 use acacia_client::{BlobStore, MemoryBlobStore};
 use acacia_client::proto::types::{InputData as F, MetadataFlags1, TransactionTransactionData, TransactionUseItemActionType, Vec3f};
 use acacia_client::proto::Packet;
@@ -123,6 +123,9 @@ pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules)
     let blobs = Arc::new(MemoryBlobStore::with_payloads());
     world.set_blob_store(blobs.clone());
     let mut movement = Movement::new();
+    let mut rider = super::ride::Rider::default();
+    // Where the client's own dismount put the player, for the next input.
+    let mut dismount: Option<Vec3> = None;
     movement.rules = rules;
     // The recorded clients jump up a block by themselves (their auto jump option).
     movement.auto_jump = rules == Rules::Client;
@@ -146,6 +149,17 @@ pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules)
             }
             Event::Start { feet, yaw, pitch } => movement.start(*feet, *yaw, *pitch),
             Event::Loaded => movement.end_loading(),
+            Event::Sent(p) if p.id == Interact::ID => {
+                // The player leaving its vehicle by itself: the client puts it at its dismount spot at once.
+                if rules == Rules::Client
+                    && rider.riding()
+                    && let Ok(i) = p.decode::<Interact>()
+                    && i.action_id == InteractActionId::LeaveVehicle
+                    && let (Some(view), Some(registry)) = (world.view(), world.registry())
+                {
+                    dismount = rider.leave(&PhysicsWorld { view, registry });
+                }
+            }
             Event::Sent(p) => {
                 // A firework rocket used in the air boosts a glide from the next tick, as the bot predicts its own.
                 if p.id == InventoryTransaction::ID
@@ -263,6 +277,35 @@ pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules)
                 // Traces don't record armour; a glide start means an elytra was worn.
                 movement.elytra |= rec.input_data.contains(&F::StartGliding);
                 movement.recorded_want_down = Some(rec.input_data.contains(&F::WantDown));
+                // Riding (the client's rules): the seated input, the player's own simulation resuming after.
+                if rules == Rules::Client {
+                    let was_riding = rider.riding();
+                    let ride = match (world.view(), world.registry()) {
+                        (Some(view), Some(registry)) => rider.tick(
+                            &state,
+                            movement.input_tick(),
+                            &movement.controls,
+                            movement.input_mode,
+                            &PhysicsWorld { view, registry },
+                            movement.vehicle_correction.take(),
+                            rules,
+                        ),
+                        _ => None,
+                    };
+                    if let Some(input) = ride {
+                        last_tick = input.tick;
+                        report.ticks += 1;
+                        report.inputs.push(InputPair { mark: mark.clone(), ours: input, recorded: rec.clone() });
+                        continue;
+                    }
+                    if let Some(at) = dismount.take() {
+                        movement.dismounted(rec.tick.saturating_sub(1), at);
+                    } else if was_riding {
+                        // (the server took the player off: where it puts it is the riding layer's; the replay takes
+                        // the client's)
+                        movement.resync(rec.tick.saturating_sub(1), feet(recorded), [0.0; 3]);
+                    }
+                }
                 let (Some(view), Some(registry)) = (world.view(), world.registry()) else { continue };
                 let Some(out) = movement.tick(&PhysicsWorld { view, registry }) else { continue };
                 let pos = vec3(&out.position);

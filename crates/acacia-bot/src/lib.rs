@@ -27,7 +27,7 @@ mod reflex;
 mod respawn;
 pub mod signs;
 mod sleep;
-mod riding;
+pub(crate) mod riding;
 mod spawn;
 mod subchunks;
 pub mod state;
