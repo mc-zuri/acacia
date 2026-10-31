@@ -179,6 +179,7 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
         st.sprint_start_cancelled = f.start_sprinting && f.stop_sprinting;
         if f.start_sprinting || f.stop_sprinting {
             st.sprinting = f.start_sprinting && !f.stop_sprinting;
+            st.sprint_boost = st.sprinting;
             st.refresh_movement_speed();
         }
         st.air_speed = effective_air_speed(st);

@@ -236,6 +236,10 @@ impl Movement {
                         let freeze = freeze_amount / FREEZE_SPEED_MODIFIER;
                         tracing::debug!(our_tick = self.tick, server_tick = p.tick, value, freeze, "movement attribute");
                         st.set_movement_attribute(value);
+                        // The client takes the server's word on the sprint boost with the value, sprinting or not.
+                        if self.rules == Rules::Client {
+                            st.set_server_sprint_boost(boost != 0.0);
+                        }
                         self.history.movement_attribute(p.tick, value);
                         // Our freeze steps per input tick, the server's per world tick: follow the server's.
                         let change = self.history.freeze(p.tick, freeze);

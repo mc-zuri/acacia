@@ -707,3 +707,20 @@ fn the_clients_crawl_gates_the_sprint_and_needs_room() {
     tick(&mut st, &IDLE, &solid);
     assert!(!st.crawling);
 }
+
+/// The client's sprint boost is its own state: a sprint's start and stop set it, and a server movement attribute
+/// sets it to whether the server's value is boosted, sprinting or not (recorded: a crawl and a Soul Speed walk
+/// go unboosted on an unboosted attribute while sprinting). BDS's rule
+/// boosts while sprinting.
+#[test]
+fn the_clients_sprint_boost_follows_the_servers_attribute() {
+    let w = flat();
+    for (rules, boosted) in [(acacia_physics::Rules::Client, false), (acacia_physics::Rules::LinuxBds, true)] {
+        let mut st = standing(&w);
+        st.rules = rules;
+        tick(&mut st, &SPRINT, &w);
+        assert!(st.sprinting);
+        st.set_server_sprint_boost(false);
+        assert_eq!(st.movement_speed > 0.11, boosted, "{rules:?}: {}", st.movement_speed);
+    }
+}

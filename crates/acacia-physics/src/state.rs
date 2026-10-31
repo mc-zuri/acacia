@@ -93,6 +93,9 @@ pub struct PlayerState {
     pub dolphin_boost_ticks: i64,
     /// Ticks of swimming until the client next looks for dolphins (`Rules::Client`).
     pub dolphin_scan_ticks: i64,
+    /// The client's sprint boost on the walking speed (`Rules::Client`): its sprint's start and stop set it, and a
+    /// server movement attribute sets it to whether the server's value is boosted. BDS's rule boosts while sprinting.
+    pub sprint_boost: bool,
     /// The riptide spin (`Rules::Client`): spinning, and the ticks it has run.
     pub spinning: bool,
     pub spin_ticks: i64,
@@ -201,6 +204,7 @@ impl PlayerState {
             swim_speed_multiplier: 0.0,
             dolphin_boost_ticks: 0,
             dolphin_scan_ticks: DOLPHIN_SCAN_TICKS,
+            sprint_boost: false,
             spinning: false,
             spin_ticks: 0,
             riptide_launch: 0,
@@ -309,6 +313,12 @@ impl PlayerState {
         }
     }
 
+    /// A server movement attribute whose value carries the sprint boost or not (`Rules::Client`).
+    pub fn set_server_sprint_boost(&mut self, boosted: bool) {
+        self.sprint_boost = boosted;
+        self.refresh_movement_speed();
+    }
+
     /// Sets the freeze the server reports (the "Freeze effect" modifier / -0.05) as of the end of a tick.
     pub fn set_freeze(&mut self, freeze: f32) {
         self.freeze = freeze;
@@ -317,8 +327,9 @@ impl PlayerState {
 
     pub(crate) fn refresh_movement_speed(&mut self) {
         self.default_movement_speed = self.movement_attribute + FREEZE_SPEED_MODIFIER * self.freeze;
+        let boosted = if self.rules == crate::math::Rules::Client { self.sprint_boost } else { self.sprinting };
         self.movement_speed =
-            if self.sprinting { self.default_movement_speed * SPRINT_SPEED_MULTIPLIER } else { self.default_movement_speed };
+            if boosted { self.default_movement_speed * SPRINT_SPEED_MULTIPLIER } else { self.default_movement_speed };
     }
 
     /// Rewinds to a server-corrected state (`CorrectPlayerMovePrediction`).
