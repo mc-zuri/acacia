@@ -2,7 +2,7 @@
 
 use crate::aabb::Aabb;
 use crate::constants::*;
-use crate::math::{BlockPos, PI32, Vec3, add, block_pos, len, mc_cos, mc_sin, scale};
+use crate::math::{BlockPos, PI32, Vec3, add, block_pos, len, scale};
 use crate::sim::Sim;
 use crate::state::PlayerState;
 use crate::world::{BlockPhysics, Liquid, LiquidKind, WorldView};
@@ -142,7 +142,7 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
         if !self.eyes_in(st, LiquidKind::Water) {
             return false;
         }
-        if -mc_sin(st.prev_pitch * PI32 / 180.0) < 0.15 {
+        if -st.trig.table_sin(st.prev_pitch * PI32 / 180.0) < 0.15 {
             return true;
         }
         let bb = st.bounding_box();
@@ -154,7 +154,7 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
     /// while looking up more than 45° by its measure, acos(cos²(pitch)) (pitch above ~32.8°).
     pub(crate) fn swim_surfacing(&self, st: &PlayerState) -> bool {
         let a = st.prev_pitch * -PI32 / 180.0;
-        let (look_y, horizontal) = (mc_sin(a), mc_cos(a));
+        let (look_y, horizontal) = (st.trig.table_sin(a), st.trig.table_cos(a));
         look_y > 0.0
             && (horizontal * horizontal).acos() * 57.29578 > 45.0
             && self.w.block(block_pos(add(st.pos, [0.0, COMPACT_PLAYER_HEIGHT_OFFSET, 0.0]))).air
@@ -259,7 +259,7 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
             return;
         }
         // The look's y, as the vanilla client takes it: the table sine of the negated angle (the table is not odd).
-        let target = mc_sin(-(st.pitch * 0.017453292));
+        let target = st.trig.table_sin(-(st.pitch * 0.017453292));
         let rate = if target < -0.2 { 0.085 } else { 0.06 };
         if target > 0.0 && !st.pressing_descend {
             let below = self.w.block(block_pos(add(st.pos, [0.0, DEFAULT_PLAYER_HEIGHT_OFFSET - 1.1, 0.0])));

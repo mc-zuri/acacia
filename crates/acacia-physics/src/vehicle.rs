@@ -3,7 +3,6 @@
 //! attributes, and leaps by its rider's charged jump ("Horse jump" there).
 
 use crate::input::Input;
-use crate::math::{mc_cos, mc_sin};
 use crate::sim::{TickOutput, tick};
 use crate::state::PlayerState;
 use crate::world::WorldView;
@@ -105,8 +104,8 @@ pub fn horse_tick<W: WorldView + ?Sized>(st: &mut PlayerState, jump: &mut HorseJ
         st.jump_strength = jump.strength * jump.pending;
         if forward > 0.0 {
             let heading = yaw * 0.017453292;
-            st.vel[0] -= mc_sin(heading) * HORSE_LEAP * jump.pending;
-            st.vel[2] += mc_cos(heading) * HORSE_LEAP * jump.pending;
+            st.vel[0] -= st.trig.table_sin(heading) * HORSE_LEAP * jump.pending;
+            st.vel[2] += st.trig.table_cos(heading) * HORSE_LEAP * jump.pending;
         }
     }
     let input = Input {

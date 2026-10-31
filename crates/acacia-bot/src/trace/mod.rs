@@ -9,7 +9,7 @@
 
 mod replay;
 
-pub use replay::{replay, CorrectionDiff, InputPair, Report, TickDiff, CORRECTION_TOLERANCE};
+pub use replay::{replay, replay_with, CorrectionDiff, InputPair, Report, TickDiff, CORRECTION_TOLERANCE};
 
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Write};

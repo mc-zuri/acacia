@@ -2,8 +2,7 @@
 
 use crate::aabb::Aabb;
 use crate::constants::*;
-use crate::math::{PI32, Vec3, mc_cos, mc_sin};
-use crate::sinf::{cosf, sinf};
+use crate::math::{PI32, Trig, Vec3};
 use crate::state::PlayerState;
 use crate::world::{BlockPhysics, Bounce};
 
@@ -15,9 +14,9 @@ pub(crate) fn move_relative(st: &mut PlayerState, speed: f32) {
         force = speed / force.sqrt().max(1.0);
         let mf = i[1] * force;
         let ms = i[0] * force;
-        // libm sinf/cosf (Linux BDS: glibc), not the lookup table; op order as BDS, see DESIGN.md "Off-axis ulp corrections".
+        // libm sinf/cosf, not the lookup table; op order as BDS and the client, see DESIGN.md "Off-axis ulp corrections".
         let yaw = st.yaw * (PI32 / 180.0);
-        let (sin, cos) = (sinf(yaw), cosf(yaw));
+        let (sin, cos) = (st.trig.sinf(yaw), st.trig.cosf(yaw));
         let mut v = st.vel;
         v[0] += ms * cos - mf * sin;
         v[2] += ms * sin + mf * cos;
@@ -25,13 +24,19 @@ pub(crate) fn move_relative(st: &mut PlayerState, speed: f32) {
     }
 }
 
-/// Velocity change of an accepted jump; sprinting adds the table-based forward boost.
-pub fn jump_impulse(mut v: Vec3, jump_height: f32, yaw: f32, sprinting: bool) -> Vec3 {
+/// Velocity change of an accepted jump; sprinting adds the table-based forward boost. The client reads the
+/// boost's sine at the index of the degrees (`yaw * 182.04443`), its cosine at the radians'; acacia's BDS rule reads
+/// both at the radians'.
+pub fn jump_impulse(mut v: Vec3, jump_height: f32, yaw: f32, sprinting: bool, trig: Trig) -> Vec3 {
     v[1] = jump_height.max(v[1]);
     if sprinting {
         let f = yaw * 0.017453292;
-        v[0] -= mc_sin(f) * 0.2;
-        v[2] += mc_cos(f) * 0.2;
+        let sin = match trig {
+            Trig::LinuxBds => trig.table_sin(f),
+            Trig::Client => trig.table_entry((yaw * 182.044_43) as i32),
+        };
+        v[0] -= sin * 0.2;
+        v[2] += trig.table_cos(f) * 0.2;
     }
     v
 }
@@ -184,12 +189,12 @@ pub(crate) fn simulate_glide(st: &mut PlayerState) {
     }
     let radians = PI32 / 180.0;
     let (yaw, pitch) = (st.yaw * radians, st.pitch * radians);
-    let yaw_cos = mc_cos(-yaw - PI32);
-    let yaw_sin = mc_sin(-yaw - PI32);
+    let yaw_cos = st.trig.table_cos(-yaw - PI32);
+    let yaw_sin = st.trig.table_sin(-yaw - PI32);
     // The table index of cos(-p) can differ from cos(p)'s by one step.
-    let look_pitch_cos = mc_cos(-pitch);
-    let look = [yaw_sin * -look_pitch_cos, mc_sin(-pitch), yaw_cos * -look_pitch_cos];
-    let pitch_cos = mc_cos(pitch);
+    let look_pitch_cos = st.trig.table_cos(-pitch);
+    let look = [yaw_sin * -look_pitch_cos, st.trig.table_sin(-pitch), yaw_cos * -look_pitch_cos];
+    let pitch_cos = st.trig.table_cos(pitch);
 
     let mut v = st.vel;
     let vel_hz = (v[0] * v[0] + v[2] * v[2]).sqrt();
@@ -206,7 +211,7 @@ pub(crate) fn simulate_glide(st: &mut PlayerState) {
     }
     // BDS has no horizontal guard here; looking straight up would divide by zero.
     if pitch < 0.0 && look_hz_sq > 0.0 {
-        let y_accel = vel_hz * -mc_sin(pitch) * 0.04;
+        let y_accel = vel_hz * -st.trig.table_sin(pitch) * 0.04;
         v[1] += y_accel * 3.2;
         v[0] -= look[0] * y_accel / look_hz;
         v[2] -= look[2] * y_accel / look_hz;

@@ -257,9 +257,9 @@ fn swimming_steers_toward_the_sine_of_the_negated_pitch() {
     let k = 0.017453292_f32;
     let pitch = (2000..9000)
         .map(|i| i as f32 * 0.01)
-        .find(|&p| acacia_physics::mc_sin(-(p * k)) != -acacia_physics::mc_sin(p * std::f32::consts::PI / 180.0))
+        .find(|&p| acacia_physics::Trig::LinuxBds.table_sin(-(p * k)) != -acacia_physics::Trig::LinuxBds.table_sin(p * std::f32::consts::PI / 180.0))
         .expect("a pitch where the forms differ");
-    let target = acacia_physics::mc_sin(-(pitch * k));
+    let target = acacia_physics::Trig::LinuxBds.table_sin(-(pitch * k));
     assert!(target < -0.2);
     let mut w = TestWorld::new();
     w.fill(Some(TestBlock::from_kind("water").unwrap()), [-4, 0, -4], [4, 12, 4]);
@@ -311,4 +311,53 @@ fn sprinting_in_the_air_pushes_at_the_clients_speed() {
     st.vel = [0.000_317_006_5, 0.248_136, 0.220_420_33];
     tick(&mut st, &Input { yaw: 2.540_68, ..SPRINT }, &w);
     assert_eq!(st.vel[0].to_bits(), (-0.000_739_364_65f32).to_bits());
+}
+
+/// The client's sinf and cosf (AMD win-libm's FMA3 path), each branch: below 2^-13, below 2^-7, within pi/4, and
+/// reduced into every quadrant. Values the client's own routine gives, which match it on
+/// every float32 below 2^23. -3.0952857 is one where glibc's sine (Linux BDS) is an ulp larger.
+#[test]
+fn the_clients_sine_and_cosine() {
+    use acacia_physics::Trig;
+    let cases: [(u32, u32, u32); 10] = [
+        (0x3727_c5ac, 0x3727_c5ac, 0x3f80_0000),
+        (0x3a83_126f, 0x3a83_126e, 0x3f7f_fff8),
+        (0x3f00_0000, 0x3ef5_7744, 0x3f60_a940),
+        (0xbf33_3333, 0xbf24_eb73, 0x3f43_ccb3),
+        (0x3f99_999a, 0x3f6e_9a1d, 0x3eb9_86f3),
+        (0x4020_0000, 0x3f19_3578, 0xbf4d_17bf),
+        (0xc046_1929, 0xbd3d_9b0e, 0xbf7f_b9bf),
+        (0x4080_0000, 0xbf41_bdcf, 0xbf27_5530),
+        (0x40b0_0000, 0xbf34_9e4a, 0x3f35_6b62),
+        (0xc2c8_8000, 0x3e8d_f805, 0x3f75_f639),
+    ];
+    for (x, sin, cos) in cases {
+        let x = f32::from_bits(x);
+        assert_eq!(Trig::Client.sinf(x).to_bits(), sin, "sinf({x})");
+        assert_eq!(Trig::Client.cosf(x).to_bits(), cos, "cosf({x})");
+    }
+    assert_eq!(Trig::LinuxBds.sinf(f32::from_bits(0xc046_1929)).to_bits(), 0xbd3d_9b0f);
+}
+
+/// The client builds its sine table with its own sinf: entry 723 is an ulp under Linux BDS's (glibc), one of 872.
+#[test]
+fn the_clients_sine_table() {
+    use acacia_physics::Trig;
+    assert_eq!(Trig::Client.table_entry(723).to_bits(), 0x3d8d_d8d9);
+    assert_eq!(Trig::LinuxBds.table_entry(723).to_bits(), 0x3d8d_d8da);
+    assert_eq!(Trig::Client.table_entry(723 + 65536), Trig::Client.table_entry(723), "the index wraps to the turn");
+}
+
+/// The client's sprint jump reads the boost's sine at the index of the degrees (`yaw * 182.04443`, truncated), the
+/// cosine's at the radians'. At yaw -174.776 the degrees give -31816, the
+/// radians -31817.
+#[test]
+fn the_clients_sprint_jump_reads_the_sine_at_the_degrees() {
+    use acacia_physics::{Trig, jump_impulse};
+    let yaw = -174.776;
+    let client = jump_impulse([0.0; 3], 0.42, yaw, true, Trig::Client);
+    assert_eq!(client[0], -(Trig::Client.table_entry(-31816) * 0.2));
+    assert_eq!(client[2], Trig::Client.table_cos(yaw * 0.017_453_292) * 0.2);
+    let bds = jump_impulse([0.0; 3], 0.42, yaw, true, Trig::LinuxBds);
+    assert_eq!(bds[0], -(Trig::LinuxBds.table_entry(-31817) * 0.2));
 }

@@ -77,6 +77,9 @@ pub struct Movement {
     last_setback: Option<u64>,
     /// Live bots only: sims, tests and replays send `controls` rotations exactly.
     pub(crate) rotation_noise: Option<RotationNoise>,
+    /// Whose sine and cosine the simulation takes: Linux BDS's by default, the vanilla client's to replay its
+    /// recordings.
+    pub trig: physics::Trig,
     /// The next inputs carry no movement keys: Oomph bans moving on both sides of an `ItemStackRequest`.
     pub(crate) still_ticks: u8,
 }
@@ -114,6 +117,7 @@ impl Movement {
             seen_solids: Vec::new(),
             last_setback: None,
             rotation_noise: None,
+            trig: physics::Trig::default(),
             still_ticks: 0,
         }
     }

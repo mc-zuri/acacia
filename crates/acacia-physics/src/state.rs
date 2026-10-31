@@ -84,6 +84,8 @@ pub struct PlayerState {
 
     pub knockback: Option<Vec3>,
     pub pending_teleport: Option<Vec3>,
+    /// Whose sine and cosine the movement takes (Linux BDS's or the vanilla client's).
+    pub trig: crate::math::Trig,
 
     pub sprinting: bool,
     /// A sprint started and was cancelled on the last tick (both StartSprinting and StopSprinting are sent).
@@ -180,6 +182,7 @@ impl PlayerState {
             knockback: None,
             food: 20.0,
             pending_teleport: None,
+            trig: crate::math::Trig::default(),
             sprinting: false,
             sprint_start_cancelled: false,
             pressing_sprint: false,

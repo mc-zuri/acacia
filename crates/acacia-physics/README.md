@@ -64,9 +64,14 @@ mismatches there; `tests/bedsim_diff.rs` lists the bedsim scenarios that diverge
   table (bedsim) is a correctly rounded one and differs in two thirds of the entries by an ulp, which moved
   every off-axis sprint jump by 1–8 ulps. Windows BDS fills it with MSVC's `sinf`; old Windows traces do not
   see the difference at their 0.001 tolerance.
-- Walk acceleration (`motion::move_relative`) rotates the impulse with libm `sinf`/`cosf` (glibc's, `sinf.rs`)
+- Walk acceleration (`motion::move_relative`) rotates the impulse with libm `sinf`/`cosf` (glibc's, `sinf.rs`, by default)
   instead of bedsim's chewxy/math32 `Sin`/`Cos`, and in BDS's order: impulse times speed factor first, then
   `x*cos - z*sin`, `x*sin + z*cos` (docs/DESIGN.md "Off-axis ulp corrections").
+- `PlayerState::trig` picks whose `sinf`/`cosf` the table and the walk take: `Trig::LinuxBds` (above, the
+  default) or `Trig::Client`, the vanilla Windows client's since 1.26.20 (AMD win-libm's FMA3 routines,
+  `client_sincos.rs`; its table differs from glibc's in 872 entries), whose sprint jump also reads the boost's
+  sine at the index of the degrees, `yaw * 182.04443`. acacia-bot replays client recordings with it
+  (`trace::replay_with`).
 - Corrections (`correction.rs`): BDS keeps its box and never rebuilds it from the position, so after a
   correction of an ulp or so the corrected centre does not say where its faces are, and rebuilding ours from it
   starts a run of ±1-ulp corrections. `PlayerState::apply_small_correction` keeps the faces that, moved by our

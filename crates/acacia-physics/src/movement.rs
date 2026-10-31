@@ -260,7 +260,7 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
         if inside.honey || below.honey {
             height *= 0.6;
         }
-        let v = jump_impulse(st.vel, height, st.yaw, st.sprinting);
+        let v = jump_impulse(st.vel, height, st.yaw, st.sprinting, st.trig);
         st.jump_delay = JUMP_DELAY_TICKS;
         st.set_vel(v);
         st.jumped = true;
