@@ -38,6 +38,12 @@ pub(super) fn wire_rotation(yaw: f32, pitch: f32) -> (f32, f32) {
 }
 
 /// `loaded`: past the loading screen, after which vanilla reports PlayMode Screen instead of Normal.
+/// Puts input flags in the vanilla client's order, ascending by id (recorded client inputs: [10, 48, 50]),
+/// so an input encodes to the client's bytes.
+pub(crate) fn sort_flags(flags: &mut [F]) {
+    flags.sort_by_key(|f| f.to_raw());
+}
+
 pub(super) fn build(input: &Input, out: &TickOutput, e: &Edges, tick: u64, loaded: bool) -> PlayerAuthInput {
     let (yaw, pitch) = wire_rotation(input.yaw, input.pitch);
     let [strafe, forward] = input.move_vector;
@@ -90,6 +96,7 @@ pub(super) fn build(input: &Input, out: &TickOutput, e: &Edges, tick: u64, loade
     set(out.teleported, F::HandledTeleport);
     // Vanilla sets this on every tick (docs/research/vanilla-input-gaps.md).
     flags.push(F::BlockBreakingDelayEnabled);
+    sort_flags(&mut flags);
 
     let (ys, yc) = yaw.to_radians().sin_cos();
     let (ps, pc) = pitch.to_radians().sin_cos();

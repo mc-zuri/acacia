@@ -17,6 +17,7 @@ mod rotation_noise;
 mod tests;
 
 pub use controls::Controls;
+pub(crate) use auth_input::sort_flags;
 pub(crate) use controls::{attach_actions, VehicleCorrection};
 pub use fork::Rollout;
 pub use idle::Idle;

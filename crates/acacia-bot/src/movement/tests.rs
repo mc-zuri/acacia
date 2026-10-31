@@ -122,3 +122,20 @@ fn a_blind_player_does_not_start_sprinting() {
     assert!(sprints_after(|_| {}));
     assert!(!sprints_after(blind));
 }
+
+/// Input flags go out ascending by id, as the vanilla client sends them (recorded client inputs, 1.26.51.1:
+/// [10, 48, 50] for Up, BlockBreakingDelayEnabled, VerticalCollision), so an input can match its bytes.
+#[test]
+fn input_flags_go_out_in_the_clients_order() {
+    use acacia_physics::test_world::{TestBlock, TestWorld};
+    let mut world = TestWorld::new();
+    world.fill(Some(TestBlock::Stone), [-5, 63, -5], [5, 63, 100]);
+    let mut m = Movement::new();
+    m.start([0.5, 64.0, 0.5], 0.0, 0.0);
+    m.controls = Controls { forward: 1.0, sprint: true, jump: true, ..Controls::default() };
+    for _ in 0..4 {
+        let input = m.tick(&world).unwrap();
+        let ids: Vec<i64> = input.input_data.iter().map(|f| f.to_raw()).collect();
+        assert!(ids.len() > 2 && ids.is_sorted(), "{ids:?}");
+    }
+}
