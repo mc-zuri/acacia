@@ -341,3 +341,21 @@ fn the_clients_dimension_loading_holds_the_player() {
     m.end_loading();
     assert!(m.loading_input().is_none());
 }
+
+/// Following the client, the game's start holds the player as a dimension's loading does, where the spawn's
+/// respawn places it and with no collision flags, until the client leaves its loading screen (recorded: every
+/// session's first inputs, delta 0, at the respawn's position, not StartGame's).
+#[test]
+fn the_clients_spawn_holds_the_player_at_the_respawn() {
+    use acacia_client::proto::packets::{Respawn, StartGame};
+    use acacia_client::proto::types::InputData;
+    let mut start: StartGame = crate::state::queries::test_support::fixtures::<StartGame>()[0].decode().unwrap();
+    start.player_position = Vec3f { x: 0.5, y: 13.0 + EYE_HEIGHT, z: 10.5 };
+    let mut m = Movement::new();
+    m.rules = Rules::Client;
+    m.apply(&raw(&start), &ME).unwrap();
+    m.apply(&raw(&Respawn { position: Vec3f { x: 0.5, y: 12.0 + EYE_HEIGHT, z: 10.5 }, state: 1, runtime_entity_id: 1 }), &ME).unwrap();
+    let held = m.loading_input().unwrap();
+    assert_eq!((held.position.y, held.delta.y), (12.0 + EYE_HEIGHT, 0.0));
+    assert!(!held.input_data.contains(&InputData::VerticalCollision));
+}

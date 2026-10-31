@@ -3,7 +3,7 @@
 use acacia_client::proto::packets::{
     ChangeDimension, CorrectPlayerMovePrediction, CorrectPlayerMovePredictionPredictionType, MobEffect, MobEffectEventId, MovePlayer, MovePlayerMode,
     MovementEffect, Respawn,
-    SetEntityMotion, UpdateAttributes,
+    SetEntityMotion, StartGame, UpdateAttributes,
 };
 use acacia_client::proto::types::MovementEffectType;
 use acacia_client::proto::{DecodeError, Packet, RawPacket};
@@ -33,6 +33,7 @@ impl Movement {
         UpdateAttributes::ID,
         MovementEffect::ID,
         ChangeDimension::ID,
+        StartGame::ID,
     ];
 
     /// Tracks the effects that change movement; they also arrive at login, before movement starts.
@@ -62,6 +63,13 @@ impl Movement {
             }
             return Ok(());
         }
+        if packet.id == StartGame::ID && self.rules == Rules::Client {
+            // The client holds still from the start of the game until it leaves its loading screen, as through a
+            // dimension's loading, with no collision flags (recorded client inputs: every session's first inputs).
+            let g: StartGame = packet.decode()?;
+            self.loading = Some(super::Loading { feet: feet(&g.player_position), collisions: (false, false) });
+            return Ok(());
+        }
         if packet.id == ChangeDimension::ID {
             let c: ChangeDimension = packet.decode()?;
             self.leave_dimension();
@@ -83,6 +91,15 @@ impl Movement {
                     loading.feet = feet(&m.position);
                 } else {
                     self.ack_teleport |= mine && m.mode == MovePlayerMode::Teleport;
+                }
+            }
+            // The spawn's respawn places a loading player too (vanilla client: its first inputs report it).
+            if packet.id == Respawn::ID
+                && let Some(loading) = self.loading.as_mut()
+            {
+                let r: Respawn = packet.decode()?;
+                if r.state == RESPAWN_READY {
+                    loading.feet = feet(&r.position);
                 }
             }
             return Ok(());
