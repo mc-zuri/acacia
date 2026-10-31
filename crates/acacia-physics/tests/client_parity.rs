@@ -299,3 +299,16 @@ fn room_to_stand_stands() {
     let st = standing(&w);
     assert!(!st.crawling && !st.sneaking);
 }
+
+/// Sprinting in the air pushes at 0.025999999 (the float one ulp under 0.026), as the client has since 1.20.60
+/// (recorded: from delta x 0.0003170065
+/// at yaw 2.54068 the client reports -0.00073936465; 0.026 gives an ulp more.
+#[test]
+fn sprinting_in_the_air_pushes_at_the_clients_speed() {
+    let w = flat();
+    let mut st = PlayerState::new([0.5, 5.0, 0.5]);
+    st.sprinting = true;
+    st.vel = [0.000_317_006_5, 0.248_136, 0.220_420_33];
+    tick(&mut st, &Input { yaw: 2.540_68, ..SPRINT }, &w);
+    assert_eq!(st.vel[0].to_bits(), (-0.000_739_364_65f32).to_bits());
+}
