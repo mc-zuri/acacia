@@ -454,3 +454,36 @@ fn the_client_stands_on_an_end_portal() {
         assert!(st.on_ground);
     }
 }
+
+/// A column of rising bubbles in the cells x 5, z 0, y 0..=20, over the floor of `flat()`, as the registry gives it:
+/// water carrying the push.
+struct Bubbles(TestWorld);
+
+impl acacia_physics::WorldView for Bubbles {
+    fn block_collisions(&self, pos: acacia_physics::BlockPos, out: &mut Vec<acacia_physics::Aabb>) {
+        self.0.block_collisions(pos, out);
+    }
+
+    fn block(&self, pos: acacia_physics::BlockPos) -> acacia_physics::BlockPhysics {
+        if pos[0] == 5 && pos[2] == 0 && (0..=20).contains(&pos[1]) {
+            let column = acacia_physics::BubbleColumn { downward: false, surface: Some(false) };
+            let water = acacia_physics::Liquid { kind: acacia_physics::LiquidKind::Water, depth: 8, falling: false };
+            return acacia_physics::BlockPhysics { bubble_column: Some(column), ..acacia_physics::BlockPhysics::liquid(water) };
+        }
+        self.0.block(pos)
+    }
+}
+
+/// To the client a bubble column is no water: rising in one travels as in air, each column cell of the box adding
+/// 0.06 (recorded client inputs, 1.26.51.1: from feet 5.12 at 0.1592 it reports
+/// (0.1592 - 0.08) * 0.98 + 3 * 0.06 = 0.25761598, to the bit). Strict BDS swims in it.
+#[test]
+fn the_client_rises_in_a_bubble_column_as_in_air() {
+    let w = Bubbles(flat());
+    let mut st = PlayerState::new([5.5, 5.12, 0.5]);
+    st.rules = acacia_physics::Rules::Client;
+    st.vel = [0.0, 0.1592, 0.0];
+    let out = tick(&mut st, &IDLE, &w);
+    assert_eq!(out.position[1], 5.2792);
+    assert_eq!(out.delta[1], 0.257_615_98);
+}

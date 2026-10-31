@@ -1,13 +1,13 @@
-//! The world as the vanilla client collides with it (`Rules::Client`): the collision boxes only it gives a block
-//! ([`BlockPhysics::client_floor`]) added to the view's.
+//! The world as the vanilla client moves through it (`Rules::Client`): the collision boxes only it gives a block
+//! ([`BlockPhysics::client_floor`]) added to the view's, and a bubble column no water.
 
 use crate::aabb::Aabb;
 use crate::math::{BlockPos, block_pos};
 use crate::world::{BlockPhysics, WorldView};
 
-pub(crate) struct ClientShapes<'a, W: ?Sized>(pub &'a W);
+pub(crate) struct ClientWorld<'a, W: ?Sized>(pub &'a W);
 
-impl<W: WorldView + ?Sized> WorldView for ClientShapes<'_, W> {
+impl<W: WorldView + ?Sized> WorldView for ClientWorld<'_, W> {
     fn block_collisions(&self, pos: BlockPos, out: &mut Vec<Aabb>) {
         self.0.block_collisions(pos, out);
         if let Some(height) = self.0.block(pos).client_floor {
@@ -15,8 +15,15 @@ impl<W: WorldView + ?Sized> WorldView for ClientShapes<'_, W> {
         }
     }
 
+    /// A bubble column is no water to the client's player, who travels through it as through air, pushed by its
+    /// bubbles (recorded client inputs: v * 0.98 + 0.1016 a tick, three cells of +0.06 after the
+    /// air's gravity and drag; strict BDS swims in it, drill `pinned-sprint`).
     fn block(&self, pos: BlockPos) -> BlockPhysics {
-        self.0.block(pos)
+        let mut block = self.0.block(pos);
+        if block.bubble_column.is_some() {
+            block.liquid = None;
+        }
+        block
     }
 
     fn collisions(&self, area: &Aabb, out: &mut Vec<Aabb>) {
