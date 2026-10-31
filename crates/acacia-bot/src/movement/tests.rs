@@ -227,3 +227,21 @@ fn a_server_glide_boost_lasts_half_its_duration_rounded_up() {
         assert_eq!(m.physics.as_ref().unwrap().glide_boost_ticks, ticks, "duration {duration}");
     }
 }
+
+/// The diagonal flags are the touch D-pad's: a keyboard client (input mode Mouse) walking W+A sends Up and Left
+/// alone (recorded client inputs, 1.26.51.1), a touch one UpLeft too.
+#[test]
+fn only_touch_input_reports_the_diagonal_flags() {
+    use acacia_client::proto::types::InputData as F;
+    let world = acacia_physics::test_world::TestWorld::new();
+    for (mode, diagonal) in [(PlayerAuthInputInputMode::Mouse, false), (PlayerAuthInputInputMode::Touch, true)] {
+        let mut m = Movement::new();
+        m.input_mode = mode;
+        m.start([0.5, -60.0, 0.5], 0.0, 0.0);
+        m.controls = Controls { forward: 1.0, strafe: 1.0, ..Controls::default() };
+        let p = m.tick(&world).unwrap();
+        assert!(p.input_data.contains(&F::Up) && p.input_data.contains(&F::Left));
+        assert_eq!(p.input_data.contains(&F::UpLeft), diagonal, "{mode:?}");
+        assert_eq!(p.input_mode, mode);
+    }
+}

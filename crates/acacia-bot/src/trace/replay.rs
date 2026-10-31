@@ -195,7 +195,8 @@ pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, trig: acacia_
                 let recorded = vec3(&rec.position);
                 tracing::trace!(tick = rec.tick, pos = ?recorded, delta = ?vec3(&rec.delta), flags = ?rec.input_data, "sent input");
                 if !movement.is_started() {
-                    // A real client's trace: start from its first reported state.
+                    // A real client's trace: start from its first reported state, in its input scheme.
+                    movement.input_mode = rec.input_mode;
                     movement.start(feet(recorded), rec.yaw, rec.pitch);
                     movement.resync(rec.tick, feet(recorded), vec3(&rec.delta));
                     continue;

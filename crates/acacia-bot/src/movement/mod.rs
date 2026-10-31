@@ -80,6 +80,9 @@ pub struct Movement {
     /// Whose sine and cosine the simulation takes: Linux BDS's by default, the vanilla client's to replay its
     /// recordings.
     pub trig: physics::Trig,
+    /// The input scheme `PlayerAuthInput` reports: Touch, the platform online logins claim; a replay of a keyboard
+    /// client's recording takes `Mouse`.
+    pub input_mode: PlayerAuthInputInputMode,
     /// The next inputs carry no movement keys: Oomph bans moving on both sides of an `ItemStackRequest`.
     pub(crate) still_ticks: u8,
 }
@@ -118,6 +121,7 @@ impl Movement {
             last_setback: None,
             rotation_noise: None,
             trig: physics::Trig::default(),
+            input_mode: PlayerAuthInputInputMode::Touch,
             still_ticks: 0,
         }
     }
@@ -236,9 +240,9 @@ impl Movement {
         self.tick += 1;
         self.history.record(self.tick, input, knockback, st, solids);
         // Movement starts only after the bot has left the loading screen (bot.rs).
-        let mut packet = auth_input::build(&input, &out, &edges, self.tick, true);
+        let mode = if self.mouse_input { PlayerAuthInputInputMode::Mouse } else { self.input_mode };
+        let mut packet = auth_input::build(&input, &out, &edges, self.tick, true, mode);
         if self.mouse_input {
-            packet.input_mode = PlayerAuthInputInputMode::Mouse;
             packet.interaction_model = PlayerAuthInputInteractionModel::Crosshair;
         }
         tracing::trace!(tick = self.tick, forward = c.forward, sprint = c.sprint, sprinting = st.sprinting, swimming = st.swimming, speed = st.movement_speed, freeze = st.freeze, yaw = c.yaw, pitch = c.pitch,

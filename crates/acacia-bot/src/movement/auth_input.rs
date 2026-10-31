@@ -44,7 +44,9 @@ pub(crate) fn sort_flags(flags: &mut [F]) {
     flags.sort_by_key(|f| f.to_raw());
 }
 
-pub(super) fn build(input: &Input, out: &TickOutput, e: &Edges, tick: u64, loaded: bool) -> PlayerAuthInput {
+/// `mode`: the input scheme reported; the diagonal flags are the touch D-pad's, which a keyboard (`Mouse`) never sets
+/// (recorded: a keyboard's W+A sends Up and Left alone).
+pub(super) fn build(input: &Input, out: &TickOutput, e: &Edges, tick: u64, loaded: bool, mode: PlayerAuthInputInputMode) -> PlayerAuthInput {
     let (yaw, pitch) = wire_rotation(input.yaw, input.pitch);
     let [strafe, forward] = input.move_vector;
 
@@ -58,10 +60,11 @@ pub(super) fn build(input: &Input, out: &TickOutput, e: &Edges, tick: u64, loade
     set(forward < 0.0, F::Down);
     set(strafe > 0.0, F::Left);
     set(strafe < 0.0, F::Right);
-    set(forward > 0.0 && strafe > 0.0, F::UpLeft);
-    set(forward > 0.0 && strafe < 0.0, F::UpRight);
-    set(forward < 0.0 && strafe > 0.0, F::DownLeft);
-    set(forward < 0.0 && strafe < 0.0, F::DownRight);
+    let touch = mode == PlayerAuthInputInputMode::Touch;
+    set(touch && forward > 0.0 && strafe > 0.0, F::UpLeft);
+    set(touch && forward > 0.0 && strafe < 0.0, F::UpRight);
+    set(touch && forward < 0.0 && strafe > 0.0, F::DownLeft);
+    set(touch && forward < 0.0 && strafe < 0.0, F::DownRight);
     set(input.jump, F::Jumping);
     set(input.jump, F::JumpDown);
     set(input.jump, F::JumpCurrentRaw);
@@ -108,7 +111,7 @@ pub(super) fn build(input: &Input, out: &TickOutput, e: &Edges, tick: u64, loade
         move_vector: Vec2f { x: out.move_vector[0], z: out.move_vector[1] },
         head_yaw: yaw,
         input_data: flags,
-        input_mode: PlayerAuthInputInputMode::Touch,
+        input_mode: mode,
         play_mode: if loaded { PlayerAuthInputPlayMode::Screen } else { PlayerAuthInputPlayMode::Normal },
         interaction_model: PlayerAuthInputInteractionModel::Touch,
         interact_rotation: Vec2f { x: pitch, z: yaw },
