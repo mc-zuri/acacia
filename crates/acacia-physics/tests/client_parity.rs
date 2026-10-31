@@ -202,3 +202,35 @@ fn knockback_reaches_a_glide() {
     set.vel = knock;
     assert_eq!(tick(&mut knocked, &glide, &w).delta, tick(&mut set, &glide, &w).delta);
 }
+
+/// A player over a bed at x 4.5, z 0.5 whose feet are at `feet`, falling at `vy`.
+fn over_bed(feet: f32, vy: f32) -> (TestWorld, PlayerState) {
+    let mut w = TestWorld::new();
+    w.fill(Some(TestBlock::Stone), [0, 11, -2], [8, 11, 2]);
+    w.fill(Some(TestBlock::Bed), [4, 12, 0], [4, 12, 0]);
+    let mut st = PlayerState::new([4.5, feet, 0.5]);
+    st.vel = [0.0, vy, 0.0];
+    (w, st)
+}
+
+/// A bed bounce's landing tick takes the client's gravity correction for the part of the fall spent reaching
+/// the bed: a recorded fall onto a bed's foot (1.26.20.4) lands on tick 12
+/// falling 0.585009 and reports a delta of 0.39396486 there, to the bit. acacia reported (0.4387566 - 0.08) *
+/// 0.98 = 0.35158.
+#[test]
+fn a_bed_bounce_corrects_the_landing_ticks_gravity() {
+    let (w, mut st) = over_bed(14.510458 - 1.62001, -0.585_009);
+    let out = tick(&mut st, &IDLE, &w);
+    assert!(out.vertical_collision);
+    assert_eq!(out.delta[1], 0.393_964_86);
+}
+
+/// A bed does not bounce a fall slower than 0.08 (the recording's tick 46: falling 0.062899 it lands with the
+/// standing delta -0.0784); acacia bounced it.
+#[test]
+fn a_slow_landing_on_a_bed_does_not_bounce() {
+    let (w, mut st) = over_bed(14.198328 - 1.62001, -0.062_899_05);
+    let out = tick(&mut st, &IDLE, &w);
+    assert!(out.vertical_collision);
+    assert_eq!(out.delta[1], -0.0784);
+}

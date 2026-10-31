@@ -137,6 +137,8 @@ pub struct PlayerState {
     pub sprint_movement_blocked: bool,
     pub(crate) was_sprint_movement_blocked: bool,
     pub(crate) jumped: bool,
+    /// A bed landing of this tick: the vertical speed the tick started with and the distance it fell.
+    pub(crate) bed_bounce: Option<(f32, f32)>,
     pub(crate) shape: Option<CollisionShape>,
 }
 
@@ -216,6 +218,7 @@ impl PlayerState {
             sprint_movement_blocked: false,
             was_sprint_movement_blocked: false,
             jumped: false,
+            bed_bounce: None,
             shape: None,
         }
     }

@@ -88,19 +88,33 @@ fn land_on_block(st: &mut PlayerState, old: Vec3, under: &BlockPhysics, gravity:
     } else {
         match under.bounce {
             // BDS `ComputeBlockRestitutionSystem`: no bounce below this downward speed, just above a standing
-            // player's 0.0784 (a step down onto slime, a slow sink in water).
-            Bounce::Slime if -old[1] < SLIME_MIN_BOUNCE_SPEED => 0.0,
+            // player's 0.0784 (a step down onto slime, a slow sink in water; on a bed too, vanilla client).
+            Bounce::Slime | Bounce::Bed if -old[1] < MIN_BOUNCE_SPEED => 0.0,
             Bounce::Slime => {
                 // BDS bounces with the speed at impact, accelerated by the medium's gravity over the distance
                 // fallen this tick (st.vel holds the collided motion); bedsim uses the start-of-tick speed.
                 let impact = (old[1] * old[1] + 2.0 * gravity * -st.vel[1]).sqrt();
                 SLIME_BOUNCE_MULTIPLIER * -impact
             }
-            Bounce::Bed => BED_BOUNCE_MULTIPLIER * old[1],
+            Bounce::Bed => {
+                // The client bounces with the speed the tick started with; on land, the tick's gravity is then
+                // corrected for the part of the fall spent reaching the bed (`bed_bounce_gravity`).
+                st.bed_bounce = Some((old[1], st.vel[1]));
+                BED_BOUNCE_MULTIPLIER * old[1]
+            }
             Bounce::None => 0.0,
         }
     };
     st.set_vel(v);
+}
+
+/// The vertical speed after gravity on a tick that landed on a bed on land, before the 0.98 drag: the vanilla
+/// client's restitution gravity correction, from the speed the tick started
+/// with (`pre`) and the distance it fell (`post`). Its f32 order is the client's.
+pub(crate) fn bed_bounce_gravity(gravity: f32, (pre, post): (f32, f32), vy: f32) -> f32 {
+    let travelled = ((gravity + gravity) * post.abs() + pre * pre).sqrt();
+    let overshoot = ((pre.abs() - travelled) / -gravity).abs();
+    gravity * (pre.signum() * (1.0 - overshoot)) + vy
 }
 
 pub(crate) fn set_post_collision_motion(st: &mut PlayerState, old: Vec3, old_on_ground: bool, under: &BlockPhysics, gravity: f32) {

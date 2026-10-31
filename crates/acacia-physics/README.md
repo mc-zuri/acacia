@@ -133,6 +133,9 @@ mismatches there; `tests/bedsim_diff.rs` lists the bedsim scenarios that diverge
 - Slime bounces with the speed at impact, `sqrt(v² + 2·g·fallen)` over the distance fallen that tick, also
   under liquid (where g is the liquid's gravity, 0.005 in water), but only from a downward speed of 0.08000012
   (BDS `ComputeBlockRestitutionSystem`): not a step down at the standing 0.0784, nor a slow sink in water.
+- A bed bounces 0.75 of the speed the tick started with, also only from 0.08000012, and on land the landing
+  tick's gravity is corrected for the part of the fall spent reaching the bed (the vanilla client's
+  restitution correction; bedsim: neither).
 - Water contact counts any liquid cell the shrunk box overlaps, however shallow, and so does the
   ledge-exit probe (but only by more than 1e-5: a box flush against the cell does not count).
 - `apply_current` adds liquid currents while BDS holds a teleported player.
