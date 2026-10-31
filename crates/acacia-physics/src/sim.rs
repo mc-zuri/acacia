@@ -85,6 +85,15 @@ fn tick_in<W: WorldView + ?Sized>(st: &mut PlayerState, input: &Input, world: &W
     // (the jump, not the key: no flight toggle, no key edges)
     let auto_jumping = std::mem::take(&mut st.auto_jump_next) && !input.jump;
     let (started_on_ground, walled) = (st.on_ground, st.collide_x || st.collide_z);
+    // The client installs a teleport's position before the tick decides its pose: a crawl it was in ends, or goes on,
+    // where the teleport puts it (recorded: StopCrawling with HandledTeleport).
+    if st.rules == crate::math::Rules::Client
+        && let Some(pos) = st.pending_teleport
+    {
+        st.set_pos(pos);
+        let bb = st.fresh_box();
+        st.remember_box(bb);
+    }
     st.jumped = false;
     st.bounce = None;
     let stand_fits = !st.swimming || sim.can_fit_height_known(st, st.standing_height) != (false, true);

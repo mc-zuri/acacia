@@ -777,3 +777,18 @@ fn the_clients_horse_steer() {
     acacia_physics::horse_tick(&mut horse, &mut jump, &rider, &w);
     assert_eq!(horse.pitch, 14.933_838);
 }
+
+/// The client installs a teleport's position before the tick decides its pose: teleported out of a crawl into the
+/// open, it stops crawling on the teleport's tick; into a tunnel, it keeps crawling (recorded client inputs).
+#[test]
+fn the_clients_teleport_decides_the_pose_where_it_lands() {
+    let mut w = flat();
+    w.fill(Some(TestBlock::Stone), [-2, 1, -2], [2, 1, 2]);
+    let mut st = standing(&w);
+    st.rules = acacia_physics::Rules::Client;
+    tick(&mut st, &IDLE, &w);
+    assert!(st.crawling, "under the low ceiling");
+    st.queue_teleport([10.5, 0.0, 10.5]);
+    let out = tick(&mut st, &IDLE, &w);
+    assert!(out.teleported && !st.crawling, "stood up where the teleport put it, on its tick");
+}

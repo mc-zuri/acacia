@@ -92,7 +92,8 @@ mismatches there; `tests/bedsim_diff.rs` lists the bedsim scenarios that diverge
     found doubles its swim speed for 60 ticks (Dolphin's Grace);
   - with its auto jump option on (`PlayerState::auto_jump`), jumps a step 0.5 to 1.2 high ahead on the next tick
     (`auto_jump.rs`, Player::checkNeedAutoJump);
-  - on a teleport's tick still takes the pushes of the blocks it is in (bubble columns, honey);
+  - on a teleport's tick still takes the pushes of the blocks it is in (bubble columns, honey), and decides its pose
+    where the teleport puts it;
   - is where its box's centre is, also on an axis the box did not move along;
   - holds on to a ladder or vine by the sneak key, not the sneak pose;
   - spins after releasing a Riptide trident in water (`PlayerState::riptide_launch`): launched along its look,
