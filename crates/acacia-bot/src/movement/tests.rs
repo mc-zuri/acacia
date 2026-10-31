@@ -194,3 +194,36 @@ fn a_rotation_move_only_turns() {
     let input = m.tick(&world).unwrap();
     assert_eq!((input.position.z, input.yaw, input.pitch), (0.5, 90.0, 10.0));
 }
+
+fn gliding_movement() -> Movement {
+    let mut m = Movement::new();
+    m.start([0.5, 100.0, 0.5], 0.0, 0.0);
+    m.physics.as_mut().unwrap().gliding = true;
+    m
+}
+
+/// A firework the client uses while gliding boosts 10 ticks until the server says (a duration of 20 counted down
+/// two a tick), and does not cut short a longer boost already running.
+#[test]
+fn a_predicted_glide_boost_is_ten_ticks_and_never_shortens_one() {
+    let mut m = gliding_movement();
+    m.predict_glide_boost();
+    assert_eq!(m.physics.as_ref().unwrap().glide_boost_ticks, 10);
+    m.physics.as_mut().unwrap().glide_boost_ticks = 25;
+    m.predict_glide_boost();
+    assert_eq!(m.physics.as_ref().unwrap().glide_boost_ticks, 25);
+}
+
+/// The server's glide boost lasts half its duration, rounded up: the client counts it down two a tick and boosts
+/// while any is left.
+#[test]
+fn a_server_glide_boost_lasts_half_its_duration_rounded_up() {
+    use acacia_client::proto::packets::MovementEffect;
+    use acacia_client::proto::types::MovementEffectType;
+    for (duration, ticks) in [(44, 22), (45, 23)] {
+        let mut m = gliding_movement();
+        let effect = MovementEffect { runtime_id: ME.runtime_entity_id, effect_type: MovementEffectType::GLIDEBOOST, effect_duration: duration, tick: 0 };
+        m.apply(&raw(&effect), &ME).unwrap();
+        assert_eq!(m.physics.as_ref().unwrap().glide_boost_ticks, ticks, "duration {duration}");
+    }
+}
