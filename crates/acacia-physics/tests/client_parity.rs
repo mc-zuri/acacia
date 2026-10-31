@@ -48,3 +48,38 @@ fn using_an_item_ends_and_blocks_a_sprint() {
     tick(&mut st, &SPRINT, &w);
     assert!(st.sprinting, "the sprint starts again once the use ends");
 }
+
+/// Food at 6 or less (unless the player may fly) ends a sprint and blocks one; at 7 it sprints (the client:
+/// `6 >= food && !mayFly` limits the sprint).
+#[test]
+fn hunger_ends_and_blocks_a_sprint() {
+    let w = flat();
+    let mut st = standing(&w);
+    st.food = 7.0;
+    tick(&mut st, &SPRINT, &w);
+    assert!(st.sprinting);
+    st.food = 6.0;
+    tick(&mut st, &SPRINT, &w);
+    assert!(!st.sprinting, "hunger ends the sprint");
+    tick(&mut st, &SPRINT, &w);
+    assert!(!st.sprinting, "and blocks a new one");
+    st.flight.may_fly = true;
+    tick(&mut st, &SPRINT, &w);
+    assert!(st.sprinting, "a player that may fly sprints hungry");
+}
+
+/// Blindness blocks a sprint start but does not end a running one (vanilla client).
+#[test]
+fn blindness_blocks_a_sprint_start_only() {
+    let w = flat();
+    let mut st = standing(&w);
+    st.effects.blindness = true;
+    tick(&mut st, &SPRINT, &w);
+    assert!(!st.sprinting, "no start while blind");
+    st.effects.blindness = false;
+    tick(&mut st, &SPRINT, &w);
+    assert!(st.sprinting);
+    st.effects.blindness = true;
+    tick(&mut st, &SPRINT, &w);
+    assert!(st.sprinting, "a running sprint carries on");
+}

@@ -11,6 +11,8 @@ pub struct Effects {
     pub levitation: Option<i32>,
     pub slow_falling: bool,
     pub weaving: bool,
+    /// Blindness: no sprint starts (one already running carries on).
+    pub blindness: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -128,6 +130,8 @@ pub struct PlayerState {
     pub effects: Effects,
     pub equipment: Equipment,
     pub flight: crate::Flight,
+    /// The hunger bar (`minecraft:player.hunger`, 0..20): at 6 or less a player that cannot fly does not sprint.
+    pub food: f32,
 
     /// Sprint stalled against a wall during the last tick (stops sprinting next tick).
     pub sprint_movement_blocked: bool,
@@ -172,6 +176,7 @@ impl PlayerState {
             swim_speed_multiplier: 0.0,
             dolphin_boost_ticks: 0,
             knockback: None,
+            food: 20.0,
             pending_teleport: None,
             sprinting: false,
             sprint_start_cancelled: false,

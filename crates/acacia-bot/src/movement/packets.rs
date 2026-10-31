@@ -17,6 +17,7 @@ use crate::state::Me;
 const RESPAWN_READY: u8 = 1;
 /// `MobEffect` ids of the effects that change movement (Speed and Slowness come through the movement attribute).
 const EFFECT_JUMP_BOOST: i32 = 8;
+const EFFECT_BLINDNESS: i32 = 15;
 const EFFECT_LEVITATION: i32 = 24;
 const EFFECT_SLOW_FALLING: i32 = 27;
 const EFFECT_WEAVING: i32 = 33;
@@ -42,6 +43,7 @@ impl Movement {
             EFFECT_LEVITATION => self.effects.levitation = level,
             EFFECT_SLOW_FALLING => self.effects.slow_falling = level.is_some(),
             EFFECT_WEAVING => self.effects.weaving = level.is_some(),
+            EFFECT_BLINDNESS => self.effects.blindness = level.is_some(),
             _ => return,
         }
         tracing::debug!(our_tick = self.tick, server_tick = p.tick, effects = ?self.effects, "movement effects");

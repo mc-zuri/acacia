@@ -76,3 +76,49 @@ fn a_dimension_change_stops_the_simulation_until_it_starts_again_standing() {
     let (y, fall) = (input.position.y - EYE_HEIGHT, input.delta.y);
     assert!((y - 69.9216).abs() < 1e-4 && (fall + 0.155232).abs() < 1e-6, "feet {y}, delta {fall}");
 }
+
+fn sprints_after(setup: impl FnOnce(&mut Movement)) -> bool {
+    use acacia_physics::test_world::{TestBlock, TestWorld};
+    let mut world = TestWorld::new();
+    world.fill(Some(TestBlock::Stone), [-5, 63, -5], [5, 63, 100]);
+    let mut m = Movement::new();
+    m.start([0.5, 64.0, 0.5], 0.0, 0.0);
+    setup(&mut m);
+    m.controls = Controls { forward: 1.0, sprint: true, ..Controls::default() };
+    for _ in 0..3 {
+        m.tick(&world);
+    }
+    m.sprinting()
+}
+
+/// The hunger attribute reaches the simulation, which does not sprint at 6 or less (the vanilla client's limit).
+#[test]
+fn a_hungry_player_does_not_sprint() {
+    let hungry = |food| move |m: &mut Movement| {
+        let player = crate::state::PlayerState { hunger: food, ..crate::state::PlayerState::default() };
+        m.set_abilities(&player);
+    };
+    assert!(sprints_after(hungry(7.0)));
+    assert!(!sprints_after(hungry(6.0)));
+}
+
+/// A blindness effect on us reaches the simulation and blocks a sprint start.
+#[test]
+fn a_blind_player_does_not_start_sprinting() {
+    use acacia_client::proto::packets::{MobEffect, MobEffectEventId};
+    let blind = |m: &mut Movement| {
+        let effect = MobEffect {
+            runtime_entity_id: ME.runtime_entity_id,
+            event_id: MobEffectEventId::Add,
+            effect_id: 15,
+            amplifier: 0,
+            particles: true,
+            duration: 200,
+            tick: 0,
+            ambient: false,
+        };
+        m.apply(&raw(&effect), &ME).unwrap();
+    };
+    assert!(sprints_after(|_| {}));
+    assert!(!sprints_after(blind));
+}

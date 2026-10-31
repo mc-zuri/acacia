@@ -95,6 +95,10 @@ impl Input {
         } else {
             forward >= SPRINT_MIN_IMPULSE
         };
+        // The vanilla client's sprint limits: hungry (food 6 or less, unless the player may fly) ends a sprint and
+        // a sprint swim and blocks a start; blindness only blocks a start.
+        let hungry = st.food <= SPRINT_MAX_FOOD && !st.flight.may_fly;
+        let enough = enough && !hungry && (st.sprinting || !st.effects.blindness);
         // The sprint before the jump-in-water rule: it decides a swim start (vanilla capture 6-1).
         let wanted = self.sprint && enough && !st.sprint_movement_blocked;
         // A jump held last tick in water then ends that sprint or cancels its start (StartSprinting and
@@ -106,10 +110,10 @@ impl Input {
         let moving = self.move_vector != [0.0, 0.0];
         // Releasing the sprint input ends the swim and its sprint together (strict BDS fuzz: the server's
         // drag and gravity turn non-swimming on that tick); a ceiling too low to stand keeps both.
-        let keep_swim = !stand_fits || in_water && moving && !swim_surfacing && self.sprint;
+        let keep_swim = !stand_fits || in_water && moving && !swim_surfacing && self.sprint && !hungry;
         let swim = self.swim || if st.swimming { keep_swim } else { wanted && eyes_in_water };
         // While swimming, the sprint ends only with the swim's input or out of water (with StopSwimming).
-        let keeps = if st.swimming { in_water && (self.sprint || !stand_fits) } else { sprinting };
+        let keeps = if st.swimming { in_water && (self.sprint && !hungry || !stand_fits) } else { sprinting };
         let starts = !st.sprinting && wanted;
         Frame {
             move_vector: self.move_vector,
