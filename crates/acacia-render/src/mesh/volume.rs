@@ -1,6 +1,6 @@
 //! A section plus a one-block border copied out of the world, so meshing runs without locks.
 
-use acacia_world::{SECTION_VOLUME, World};
+use acacia_world::{BlockRegistry, SECTION_VOLUME, World};
 
 use crate::look::Lighting;
 
@@ -108,7 +108,40 @@ impl Volume {
                 }
             }
         }
+        v.join_doors(world.registry());
         Some(v)
+    }
+
+    /// Gives each half of a door the states the other half holds, as the client draws a door: the lower half holds
+    /// its direction and whether it is open, the upper half its hinge.
+    fn join_doors(&mut self, registry: &BlockRegistry) {
+        let blocks = self.blocks.clone();
+        for x in 0..16 {
+            for z in 0..16 {
+                for y in 0..16 {
+                    let at = cell(x, y, z);
+                    let Some(own) = registry.get(blocks[at]) else { continue };
+                    let Some(upper) = state_value(own.properties, "upper_block_bit") else { continue };
+                    let other = blocks[cell(x, if upper == "1" { y - 1 } else { y + 1 }, z)];
+                    let Some(other) = registry.get(other).filter(|o| o.name == own.name) else { continue };
+                    if state_value(other.properties, "upper_block_bit") == Some(upper) {
+                        continue;
+                    }
+                    let taken: &[&str] = if upper == "1" { &["open_bit", "minecraft:cardinal_direction", "direction"] } else { &["door_hinge_bit"] };
+                    let properties: Vec<String> = own
+                        .properties
+                        .split(',')
+                        .map(|pair| match pair.split_once('=') {
+                            Some((key, _)) if taken.contains(&key) => state_value(other.properties, key).map_or(pair.to_owned(), |v| format!("{key}={v}")),
+                            _ => pair.to_owned(),
+                        })
+                        .collect();
+                    if let Some(joined) = registry.find(own.name, &properties.join(",")) {
+                        self.blocks[at] = joined;
+                    }
+                }
+            }
+        }
     }
 
     /// Copies the part of a neighbouring section (offset -1..=1 per axis) that falls in the border.
@@ -133,5 +166,39 @@ impl Volume {
                 }
             }
         }
+    }
+}
+
+/// The value of `key` in a state's `k=v,k=v` properties.
+fn state_value<'a>(properties: &'a str, key: &str) -> Option<&'a str> {
+    properties.split(',').find_map(|pair| pair.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_door_half_takes_the_states_the_other_half_holds() {
+        let r = BlockRegistry::vanilla();
+        let door = |props: &str| r.find("minecraft:wooden_door", props).unwrap();
+        let lower = door("door_hinge_bit=0,minecraft:cardinal_direction=south,open_bit=1,upper_block_bit=0");
+        let upper = door("door_hinge_bit=1,minecraft:cardinal_direction=north,open_bit=0,upper_block_bit=1");
+        let mut v = Volume::filled(r.air_id());
+        v.blocks[cell(3, 4, 5)] = lower;
+        v.blocks[cell(3, 5, 5)] = upper;
+        v.join_doors(r);
+        assert_eq!(v.block(3, 4, 5), door("door_hinge_bit=1,minecraft:cardinal_direction=south,open_bit=1,upper_block_bit=0"));
+        assert_eq!(v.block(3, 5, 5), door("door_hinge_bit=1,minecraft:cardinal_direction=south,open_bit=1,upper_block_bit=1"));
+    }
+
+    #[test]
+    fn a_lone_door_half_keeps_its_states() {
+        let r = BlockRegistry::vanilla();
+        let upper = r.find("minecraft:wooden_door", "door_hinge_bit=1,minecraft:cardinal_direction=north,open_bit=0,upper_block_bit=1").unwrap();
+        let mut v = Volume::filled(r.air_id());
+        v.blocks[cell(3, 5, 5)] = upper;
+        v.join_doors(r);
+        assert_eq!(v.block(3, 5, 5), upper);
     }
 }
