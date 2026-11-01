@@ -97,7 +97,7 @@ pub fn bake_look(pack: &Pack, layout: &Path) -> Result<(LookPack, Report), Error
 }
 
 /// The property names a blockstate file picks by: its variants' keys and its multipart conditions'.
-fn keys(file: &Value) -> Vec<String> {
+pub(crate) fn keys(file: &Value) -> Vec<String> {
     fn condition(c: &Value, out: &mut Vec<String>) {
         for (key, value) in c.as_object().into_iter().flatten() {
             match value.as_array() {
@@ -118,13 +118,15 @@ fn keys(file: &Value) -> Vec<String> {
     out
 }
 
-/// The first value the variants list for each `block_entity.` key.
-fn block_entity_defaults(file: &Value) -> Vec<(String, String)> {
+/// For each `block_entity.` key: `0` or `none` where the variants list it (a fresh block entity's), else the first they list.
+pub(crate) fn block_entity_defaults(file: &Value) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for key in file.get("variants").and_then(Value::as_object).into_iter().flatten().map(|(k, _)| k) {
         for (k, v) in key.split(',').filter_map(|p| p.split_once('=')).filter(|(k, _)| k.starts_with("block_entity.")) {
-            if !out.iter().any(|(seen, _)| seen == k) {
-                out.push((k.to_owned(), v.to_owned()));
+            match out.iter_mut().find(|(seen, _)| seen == k) {
+                Some(seen) if v == "0" || v == "none" => seen.1 = v.to_owned(),
+                Some(_) => {}
+                None => out.push((k.to_owned(), v.to_owned())),
             }
         }
     }
@@ -142,6 +144,8 @@ mod tests {
         let piston = json!({ "variants": { "facing_direction=0,block_entity.Progress=0": {}, "facing_direction=0,block_entity.Progress=1": {} } });
         assert_eq!(keys(&piston), ["block_entity.Progress", "facing_direction"]);
         assert_eq!(block_entity_defaults(&piston), [("block_entity.Progress".to_owned(), "0".to_owned())]);
+        let head = json!({ "variants": { "block_entity.Rotation=-112.5": {}, "block_entity.Rotation=0": {} } });
+        assert_eq!(block_entity_defaults(&head), [("block_entity.Rotation".to_owned(), "0".to_owned())]);
         let dust = json!({ "multipart": [{ "when": { "OR": [{ "redstone_signal": "0", "minecraft:connection_north": "side" }] } }] });
         assert_eq!(keys(&dust), ["minecraft:connection_north", "redstone_signal"]);
     }

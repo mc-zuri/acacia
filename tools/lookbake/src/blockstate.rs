@@ -38,7 +38,9 @@ impl Drawn {
 
 pub fn drawn(blockstate: &Value, state: &JavaState) -> Drawn {
     if let Some(variants) = blockstate.get("variants").and_then(Value::as_object) {
-        let chosen = variants.iter().find(|(key, _)| key.split(',').filter(|p| !p.is_empty()).all(|p| holds(state, p)));
+        // The variant without conditions (`""`) is the one taken when no other holds.
+        let holding = |(key, _): &(&String, &Value)| key.split(',').filter(|p| !p.is_empty()).all(|p| holds(state, p));
+        let chosen = variants.iter().filter(|(key, _)| !key.is_empty()).find(holding).or_else(|| variants.iter().find(holding));
         return Drawn { multipart: false, parts: chosen.map(|(_, v)| part(v)).filter(|p| !p.is_empty()).into_iter().collect() };
     }
     let parts = blockstate.get("multipart").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
@@ -126,6 +128,10 @@ mod tests {
         assert!(models(&file, &state("stairs", &[("facing", "west"), ("half", "top")])).is_empty());
         let any = json!({"variants": {"": {"model": "block/stone"}}});
         assert_eq!(names(&models(&any, &state("stone", &[]))), [("block/stone", 0)]);
+        // The variant without conditions is taken only when none of the others holds.
+        let fallback = json!({"variants": {"": {"model": "block/box"}, "facing=0": {"model": "block/box", "x": 180}}});
+        assert_eq!(models(&fallback, &state("box", &[("facing", "0")]))[0].x, 180);
+        assert_eq!(models(&fallback, &state("box", &[("facing", "1")]))[0].x, 0);
     }
 
     #[test]
