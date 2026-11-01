@@ -19,7 +19,6 @@
 //!   look's vertex light on real chunks against the game's (check/world_light.rs; harness `world_light`).
 
 mod banners;
-mod bedrock;
 mod biomes;
 mod block;
 mod blockstate;
@@ -53,7 +52,7 @@ use acacia_render::{Look, LookPack};
 
 use download::Error;
 
-const USAGE: &str = "usage: lookbake bedrock [pack dir] [out dir] [layout dir] | java [pack dir] [java dir] [out dir] | fetch-java [java dir] | java-exported [java dir] [out dir] | java-report [java dir] | bedrock-check <layout dir> [look dir] | java-check <quads.json.gz> [java dir] | java-light-check <facts.json> [pack dir] [java dir] | java-environment [java dir] [out dir] | java-world-light <scenes.jsonl> <quads.jsonl> [pack dir] [java dir]";
+const USAGE: &str = "usage: lookbake bedrock [pack dir] [out dir] | java [pack dir] [java dir] [out dir] | fetch-java [java dir] | java-exported [java dir] [out dir] | java-report [java dir] | bedrock-check <layout dir> [look dir] | java-check <quads.json.gz> [java dir] | java-light-check <facts.json> [pack dir] [java dir] | java-environment [java dir] [out dir] | java-world-light <scenes.jsonl> <quads.jsonl> [pack dir] [java dir]";
 
 fn main() -> Result<(), Error> {
     let mut args = std::env::args().skip(1);
@@ -62,21 +61,9 @@ fn main() -> Result<(), Error> {
     match command.as_deref() {
         Some("bedrock") => {
             let (pack, out) = (Pack::load(&dir(Pack::default_dir))?, dir(|| LookPack::default_dir("bedrock")));
-            let layout = Some(dir(PathBuf::new)).filter(|p| !p.as_os_str().is_empty());
-            let look = match layout {
-                Some(layout) => {
-                    let (look, report) = bedrock::bake_look(&pack, &layout)?;
-                    println!("  laid out: {} states; kept: {:?}; textures missing: {:?}", report.laid_out, report.kept, report.missing_textures);
-                    look
-                }
-                None => {
-                    let (look, report) = LookPack::bake_bedrock(&pack, Look::BEDROCK);
-                    println!("  {} blocks without textures, {} images missing", report.blocks_without_textures.len(), report.missing_images.len());
-                    look
-                }
-            };
+            let (look, report) = LookPack::bake_bedrock(&pack, Look::BEDROCK);
             look.save(&out)?;
-            println!("{}", summary(&look, &out));
+            println!("{}; {} blocks without textures, {} images missing", summary(&look, &out), report.blocks_without_textures.len(), report.missing_images.len());
         }
         Some("java") => {
             let (pack, java, out) = (Pack::load(&dir(Pack::default_dir))?, dir(jar::default_dir), dir(|| LookPack::default_dir("java")));

@@ -72,6 +72,9 @@ struct Face {
     image: usize,
     facing: Option<[f32; 3]>,
     texture: String,
+    /// The colour its texels are multiplied by before they are compared: ours where the layout's image is
+    /// a tinted copy, which the layout draws without a tint of its own.
+    tint: Option<[u8; 3]>,
 }
 
 #[derive(Default)]
@@ -137,9 +140,9 @@ pub fn print(look: &LookPack, layout: &Path) -> Result<(), Error> {
             continue;
         }
         let mut java = JavaState::parse(&format!("{}[{}]", state.name, state.properties));
-        let defaults = crate::bedrock::block_entity_defaults(file);
+        let defaults = block_entity_defaults(file);
         java.properties.extend(defaults.iter().cloned());
-        if crate::bedrock::keys(file).iter().any(|key| java.property(key).is_none()) {
+        if keys(file).iter().any(|key| java.property(key).is_none()) {
             *block.skipped.entry("laid out by properties the state lacks").or_default() += 1;
             continue;
         }
@@ -213,11 +216,19 @@ pub fn print(look: &LookPack, layout: &Path) -> Result<(), Error> {
             let (mut missing, mut wrong) = (0, 0);
             for (p, uv) in samples(face) {
                 let mine = images.list[face.image].texel(uv);
-                let under: Vec<[u8; 4]> = theirs.iter().filter(|t| facing_alike(face, t)).filter_map(|t| Some(images.list[t.image].texel(at(t, p)?))).collect();
+                // Where the layout's image is a tinted copy, ours is compared tinted.
+                let under: Vec<([u8; 4], [u8; 4])> = theirs
+                    .iter()
+                    .filter(|t| facing_alike(face, t))
+                    .filter_map(|t| {
+                        let texel = images.list[t.image].texel(at(t, p)?);
+                        Some((texel, if pre_tinted(&t.texture) { tinted(mine, face.tint) } else { mine }))
+                    })
+                    .collect();
                 match () {
                     _ if under.is_empty() && clear(mine) => {}
                     _ if under.is_empty() => missing += 1,
-                    _ if under.iter().any(|t| same_texel(mine, *t)) => {}
+                    _ if under.iter().any(|(theirs, mine)| same_texel(*mine, *theirs)) => {}
                     _ => wrong += 1,
                 }
             }
@@ -285,6 +296,7 @@ fn their_face(f: &BakedFace, image: usize, picture: &Image) -> Face {
         image,
         facing: Some(normal(f.positions[0], f.positions[1], f.positions[3])),
         texture: f.texture.clone(),
+        tint: None,
     }
 }
 
@@ -296,7 +308,7 @@ fn block_face(f: &DrawnFace, image: usize) -> Face {
         Some(_) => None,
         None => Some(normal(corners[0], corners[1], corners[3])),
     };
-    Face { corners, uv: f.uv, image, facing, texture: format!("layer {}", f.texture) }
+    Face { corners, uv: f.uv, image, facing, texture: format!("layer {}", f.texture), tint: f.tint }
 }
 
 /// The faces a block entity's model draws, placed and posed as the renderer does, for a block at the origin.
@@ -338,7 +350,7 @@ fn entity_faces(models: &Arc<EntityModels>, model: Arc<acacia_render::blocks::mo
                 };
                 let corners = [at(&quad[0]), at(&quad[1]), at(&quad[2]), at(&quad[5])];
                 let uv = [&quad[0], &quad[1], &quad[2], &quad[5]].map(|v| [v.uv[0] * width, v.uv[1] * height]);
-                out.push(Face { corners, uv, image, facing: None, texture: texture_key.clone() });
+                out.push(Face { corners, uv, image, facing: None, texture: texture_key.clone(), tint: None });
             }
         }
     }
@@ -369,6 +381,17 @@ fn facing_alike(a: &Face, b: &Face) -> bool {
 /// `p` of `face` has another of `faces` against it, facing the other way.
 fn seam(faces: &[Face], face: &Face, p: [f32; 3]) -> bool {
     faces.iter().any(|f| face.facing.zip(f.facing).is_some_and(|(x, y)| dot(x, y) < 0.0) && at(f, p).is_some())
+}
+
+/// The layout's image is a copy of a texture with a tint baked in: its name ends in the colour.
+fn pre_tinted(texture: &str) -> bool {
+    texture.rsplit_once('_').is_some_and(|(_, hex)| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn tinted(texel: [u8; 4], tint: Option<[u8; 3]>) -> [u8; 4] {
+    let Some(c) = tint else { return texel };
+    let [r, g, b] = [0, 1, 2].map(|i| (u16::from(texel[i]) * u16::from(c[i]) / 255) as u8);
+    [r, g, b, texel[3]]
 }
 
 fn clear(texel: [u8; 4]) -> bool {
@@ -404,3 +427,57 @@ fn same_texel(a: [u8; 4], b: [u8; 4]) -> bool {
     clear_a && clear_b || clear_a == clear_b && (0..3).all(|i| (i32::from(a[i]) - i32::from(b[i])).abs() <= COLOUR_SLACK)
 }
 
+/// The property names a blockstate file picks by: its variants' keys and its multipart conditions'.
+fn keys(file: &Value) -> Vec<String> {
+    fn condition(c: &Value, out: &mut Vec<String>) {
+        for (key, value) in c.as_object().into_iter().flatten() {
+            match value.as_array() {
+                Some(any) if key == "OR" || key == "AND" => any.iter().for_each(|c| condition(c, out)),
+                _ => out.push(key.clone()),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for key in file.get("variants").and_then(Value::as_object).into_iter().flatten().map(|(k, _)| k) {
+        out.extend(key.split(',').filter_map(|p| p.split_once('=')).map(|(k, _)| k.to_owned()));
+    }
+    for part in file.get("multipart").and_then(Value::as_array).into_iter().flatten() {
+        part.get("when").into_iter().for_each(|c| condition(c, &mut out));
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// For each `block_entity.` key: `0` or `none` where the variants list it (a fresh block entity's), else the first they list.
+fn block_entity_defaults(file: &Value) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for key in file.get("variants").and_then(Value::as_object).into_iter().flatten().map(|(k, _)| k) {
+        for (k, v) in key.split(',').filter_map(|p| p.split_once('=')).filter(|(k, _)| k.starts_with("block_entity.")) {
+            match out.iter_mut().find(|(seen, _)| seen == k) {
+                Some(seen) if v == "0" || v == "none" => seen.1 = v.to_owned(),
+                Some(_) => {}
+                None => out.push((k.to_owned(), v.to_owned())),
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_layout_names_the_properties_it_picks_by_and_block_entity_values_default_to_the_first() {
+        let piston = json!({ "variants": { "facing_direction=0,block_entity.Progress=0": {}, "facing_direction=0,block_entity.Progress=1": {} } });
+        assert_eq!(keys(&piston), ["block_entity.Progress", "facing_direction"]);
+        assert_eq!(block_entity_defaults(&piston), [("block_entity.Progress".to_owned(), "0".to_owned())]);
+        let head = json!({ "variants": { "block_entity.Rotation=-112.5": {}, "block_entity.Rotation=0": {} } });
+        assert_eq!(block_entity_defaults(&head), [("block_entity.Rotation".to_owned(), "0".to_owned())]);
+        let dust = json!({ "multipart": [{ "when": { "OR": [{ "redstone_signal": "0", "minecraft:connection_north": "side" }] } }] });
+        assert_eq!(keys(&dust), ["minecraft:connection_north", "redstone_signal"]);
+    }
+}
