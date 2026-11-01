@@ -345,7 +345,7 @@ renderer draws those within the fog distance through the entity pass, lit like e
 - **Block entity data** (`BlockData`, `Renderer::set_block_data`): the caller reads it from the NBT.
   `color` picks the bed texture (red without it). `pairx`/`pairz`/`pairlead` join two chests: the
   lead draws the double model between both blocks, the other half nothing. `Rotation` turns a floor
-  head; that 0 faces north is assumed from Java.
+  head as an entity's yaw: 0 faces south.
 - A bed's head piece draws both halves. Chest and shulker box lids open and shut over 10 ticks on the
   server's block event (`Renderer::set_lid`); chests and shulker boxes keep their bones for it.
 

@@ -45,8 +45,8 @@ pub const BANNER_TEXTURE: &str = "textures/entity/banner/banner_base";
 const BED_COLORS: [&str; 16] =
     ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "silver", "cyan", "purple", "blue", "brown", "green", "red", "black"];
 const RED: u8 = 14;
-/// A floor head without a turn faces north, as in Java; assumed for Bedrock's `Rotation`.
-const FLOOR_HEAD_YAW: f32 = 180.0;
+/// A floor head without a turn faces south; `Rotation` turns it as an entity's yaw does.
+const FLOOR_HEAD_YAW: f32 = 0.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -258,7 +258,11 @@ mod tests {
         assert_eq!((wall.geometry, wall.texture.as_str(), wall.yaw), (WALL_SIGN, "textures/entity/cherry_sign", 180.0));
         assert_eq!(model("wall_sign", &[]).unwrap().texture, "textures/entity/sign");
         assert_eq!(model("zombie_head", &["facing_direction=5"]).unwrap().geometry, MOB_HEAD[1]);
-        assert_eq!(model("player_head", &["facing_direction=1"]).unwrap().kind, Kind::FloorHead);
+        let floor = model("player_head", &["facing_direction=1"]).unwrap();
+        assert_eq!(floor.kind, Kind::FloorHead);
+        // `Rotation` 0 faces south and turns as an entity's yaw: 90 faces west.
+        let yaw = |rotation| floor.place(IVec3::ZERO, Some(&BlockData { rotation: Some(rotation), ..BlockData::default() })).unwrap().yaw;
+        assert_eq!((yaw(0.0), yaw(90.0)), (0.0, 90.0));
         let hanging = model("oak_hanging_sign", &["hanging=1", "attached_bit=1", "ground_sign_direction=2"]).unwrap();
         assert_eq!((hanging.geometry, hanging.texture.as_str(), hanging.yaw), (HANGING_SIGNS[1], "textures/entity/oak_hanging_sign", 45.0));
         assert_eq!(model("dark_oak_hanging_sign", &["hanging=1", "attached_bit=0", "facing_direction=4"]).unwrap().geometry, HANGING_SIGNS[0]);
