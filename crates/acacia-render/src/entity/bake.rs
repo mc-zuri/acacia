@@ -137,7 +137,10 @@ const FACE_CORNERS: [([f32; 3], [[usize; 3]; 4]); 6] = [
 fn box_rects([u, v]: [f32; 2], [w, h, d]: [f32; 3], mirror: bool) -> [[f32; 4]; 6] {
     let (near, far) = ([u, v + d, d, h], [u + d + w, v + d, d, h]);
     let (plus_x, minus_x) = if mirror { (near, far) } else { (far, near) };
-    let rects = [plus_x, minus_x, [u + d, v, w, d], [u + d + w, v, w, d], [u + d + w + d, v + d, w, h], [u + d, v + d, w, h]];
+    // As Blockbench lays box UV out, which reads it as the game does: the top and the bottom are read from their
+    // rectangles' far corners back.
+    let (up, down) = ([u + d + w, v + d, -w, -d], [u + d + w + w, v + d, -w, -d]);
+    let rects = [plus_x, minus_x, up, down, [u + d + w + d, v + d, w, h], [u + d, v + d, w, h]];
     if mirror { rects.map(|[u, v, w, h]| [u + w, v, -w, h]) } else { rects }
 }
 
@@ -201,6 +204,20 @@ mod tests {
         // The up face's corners run top-left, top-right, bottom-right, bottom-left: [0, 1, 2, 0, 2, 3].
         let up = &mesh.vertices[0..6];
         assert_eq!((up[0].uv, up[1].uv, up[2].uv, up[5].uv), ([0.0, 1.0], [0.0, 0.0], [1.0, 0.0], [1.0, 1.0]));
+    }
+
+    #[test]
+    fn box_uv_reads_the_top_and_bottom_from_their_far_corners() {
+        // An 8 cube at uv [0, 0]: the top's rectangle is (8, 0)..(16, 8), the bottom's (16, 0)..(24, 8).
+        let bone = Bone { name: "b".into(), cubes: vec![cube([0.0; 3], [8.0; 3])], ..Default::default() };
+        let mesh = bake(&Geometry { texture_size: [64.0, 64.0], bones: vec![bone] });
+        let texel = |normal_y: f32, at: [f32; 3]| {
+            let v = mesh.vertices.iter().find(|v| v.normal[1] == normal_y && v.position == at.map(|c| c / 16.0)).unwrap();
+            [v.uv[0] * 64.0, v.uv[1] * 64.0]
+        };
+        assert_eq!(texel(1.0, [0.0, 8.0, 8.0]), [16.0, 8.0]);
+        assert_eq!(texel(1.0, [8.0, 8.0, 0.0]), [8.0, 0.0]);
+        assert_eq!(texel(-1.0, [0.0, 0.0, 8.0]), [24.0, 8.0]);
     }
 
     #[test]
