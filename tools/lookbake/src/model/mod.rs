@@ -115,13 +115,23 @@ impl Models {
         Models { assets, files: HashMap::new(), invalid: Vec::new() }
     }
 
+    /// Models given as one object of files by id without namespace (`block/rail`); nothing is read from disk.
+    pub fn preloaded(models: &serde_json::Map<String, Value>) -> Models {
+        let mut out = Models::new(PathBuf::new());
+        for (id, file) in models {
+            let parsed = serde_json::from_value(file.clone()).inspect_err(|_| out.invalid.push(id.clone())).ok();
+            out.files.insert(id.clone(), parsed);
+        }
+        out
+    }
+
     fn file(&mut self, id: &str) -> Option<&ModelFile> {
-        if !self.files.contains_key(id) {
+        if !self.files.contains_key(id) && !self.assets.as_os_str().is_empty() {
             let text = std::fs::read(self.assets.join(format!("models/{id}.json"))).ok();
             let file = text.and_then(|t| serde_json::from_slice(&t).inspect_err(|_| self.invalid.push(id.to_owned())).ok());
             self.files.insert(id.to_owned(), file);
         }
-        self.files[id].as_ref()
+        self.files.get(id)?.as_ref()
     }
 
     /// `id` without namespace: `block/oak_stairs`. The child's elements and slots win over its parents'.

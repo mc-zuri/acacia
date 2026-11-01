@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use acacia_render::assets::Pack;
 use acacia_render::assets::flipbook::Atlas;
-use acacia_render::blocks::placed::{Random, Weighted};
-use acacia_render::blocks::{self, Fluid, RenderBlock, Shape};
+use acacia_render::blocks::placed::{Offset, Random, Weighted};
+use acacia_render::blocks::{self, Fluid, RenderBlock, Shape, Tint};
 use acacia_render::lookpack::state_key;
 use acacia_render::{Look, LookPack};
 use acacia_world::BlockRegistry;
@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use crate::block::{model_faces, overlaid, render_block};
 use crate::blockstate::{self, Drawn, ModelRef};
-use crate::mapping::{JavaState, Mapping};
+use crate::mapping::Mapping;
 use crate::model::Models;
 use crate::model::bake::{BakedFace, bake};
 use crate::textures::Textures;
@@ -74,7 +74,7 @@ pub fn bake_look(pack: &Pack, assets: &Path, mapping: &Mapping, tags: &fluid::Ta
                 let drawn = blockstate::drawn(file.as_ref().ok_or("no blockstate file")?, java);
                 // Before baking: a state Java draws nothing for (a bare wall) covers nothing.
                 faces = Some(baker.first_faces(&drawn));
-                baker.block(&base, &drawn, java, state.light_emission > 0, &mut look.atlas)
+                baker.block(&base, &drawn, &|index| tint::of(java, index), offset::of(&java.name), state.light_emission > 0, &mut look.atlas)
             }),
         };
         let mut block = match block {
@@ -112,9 +112,9 @@ fn liquid(base: &RenderBlock, textures: &mut Textures, atlas: &mut Atlas) -> Opt
     Some(RenderBlock { textures: [flow, overlay, still, still, flow, flow], ..base.clone() })
 }
 
-struct Baker {
-    models: Models,
-    textures: Textures,
+pub(crate) struct Baker {
+    pub(crate) models: Models,
+    pub(crate) textures: Textures,
 }
 
 impl Baker {
@@ -123,22 +123,28 @@ impl Baker {
     }
 
     /// The faces of the first alternative of every part: what the block is to its neighbours.
-    fn first_faces(&mut self, drawn: &Drawn) -> Vec<BakedFace> {
+    pub(crate) fn first_faces(&mut self, drawn: &Drawn) -> Vec<BakedFace> {
         drawn.first().cloned().collect::<Vec<_>>().iter().flat_map(|m| self.faces(m)).collect()
     }
 
-    /// What `java` draws as, or why it keeps `base`, its Bedrock rendering. `gives_light` is of the block.
-    fn block(&mut self, base: &RenderBlock, drawn: &Drawn, java: &JavaState, gives_light: bool, atlas: &mut Atlas) -> Result<RenderBlock, &'static str> {
+    /// What `drawn` draws as, or why the block keeps `base`. `tint` colours a tint index; `gives_light` is of the block.
+    pub(crate) fn block(
+        &mut self,
+        base: &RenderBlock,
+        drawn: &Drawn,
+        tint: &dyn Fn(i32) -> Tint,
+        offset: Option<Offset>,
+        gives_light: bool,
+        atlas: &mut Atlas,
+    ) -> Result<RenderBlock, &'static str> {
         let first = self.first_faces(drawn);
         if first.is_empty() {
             return Err("no Java geometry");
         }
         // ModelBlockRenderer.tesselateBlock: the first part's model decides, and never for a light.
         let ambient_occlusion = !gives_light && first[0].ambient_occlusion;
-        let tint = |index| tint::of(java, index);
-        let offset = offset::of(&java.name);
         let mut whole = |baker: &mut Baker, faces: &[BakedFace], cube: bool| -> Result<RenderBlock, &'static str> {
-            let model = model_faces(faces, &tint, ambient_occlusion, &mut baker.textures, atlas).ok_or("texture missing")?;
+            let model = model_faces(faces, tint, ambient_occlusion, &mut baker.textures, atlas).ok_or("texture missing")?;
             Ok(RenderBlock { offset, ..render_block(base, faces, model, cube) })
         };
         if drawn.parts.iter().all(|part| part.len() == 1) {
@@ -165,7 +171,7 @@ impl Baker {
             let mut alternatives = Vec::with_capacity(part.len());
             for (weight, model) in part {
                 let faces = self.faces(model);
-                let faces = model_faces(&faces, &tint, ambient_occlusion, &mut self.textures, atlas).ok_or("texture missing")?;
+                let faces = model_faces(&faces, tint, ambient_occlusion, &mut self.textures, atlas).ok_or("texture missing")?;
                 alternatives.push((*weight, faces));
             }
             match alternatives.len() {
@@ -174,7 +180,7 @@ impl Baker {
             }
         }
         // What the block is to its neighbours comes from the first alternatives.
-        let model = model_faces(&first, &tint, ambient_occlusion, &mut self.textures, atlas).ok_or("texture missing")?;
+        let model = model_faces(&first, tint, ambient_occlusion, &mut self.textures, atlas).ok_or("texture missing")?;
         let block = render_block(base, &first, model, false);
         Ok(RenderBlock { shape: Shape::Model(fixed.into()), random: Some(Arc::new(Random::Parts(random.into()))), offset, ..block })
     }

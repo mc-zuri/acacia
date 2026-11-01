@@ -12,8 +12,10 @@ use serde_json::Value;
 const MAX_LAYERS: usize = 4096;
 
 pub struct Textures {
-    /// The jar's `assets/minecraft`.
+    /// The jar's `assets/minecraft`, or a directory of Bedrock block images.
     assets: PathBuf,
+    /// For Bedrock images: flipbooks by image name, `None` for Java's `.png.mcmeta`.
+    bedrock: Option<HashMap<String, Flipbook>>,
     loaded: HashMap<String, Option<(u16, Alpha)>>,
     /// Texture ids with no readable image.
     pub missing: BTreeSet<String>,
@@ -21,7 +23,12 @@ pub struct Textures {
 
 impl Textures {
     pub fn new(assets: PathBuf) -> Textures {
-        Textures { assets, loaded: HashMap::new(), missing: BTreeSet::new() }
+        Textures { assets, bedrock: None, loaded: HashMap::new(), missing: BTreeSet::new() }
+    }
+
+    /// Images `<dir>/<name>.png` for ids `block/<name>`, animated by `flipbooks` (by image name).
+    pub fn bedrock(dir: PathBuf, flipbooks: HashMap<String, Flipbook>) -> Textures {
+        Textures { bedrock: Some(flipbooks), ..Textures::new(dir) }
     }
 
     /// The layer of `id` (`block/oak_planks`) in `atlas`, added on first use, and how its alpha is used.
@@ -38,12 +45,20 @@ impl Textures {
     }
 
     fn add(&self, id: &str, atlas: &mut Atlas) -> Option<(u16, Alpha)> {
-        let file = self.assets.join(format!("textures/{id}.png"));
         let layer = u16::try_from(atlas.layers.len()).ok().filter(|l| usize::from(*l) < MAX_LAYERS)?;
-        let meta = std::fs::read(self.assets.join(format!("textures/{id}.png.mcmeta"))).ok();
+        let (file, book) = match &self.bedrock {
+            Some(books) => {
+                let name = id.rsplit('/').next().unwrap_or(id);
+                (self.assets.join(format!("{name}.png")), books.get(name).cloned())
+            }
+            None => {
+                let meta = std::fs::read(self.assets.join(format!("textures/{id}.png.mcmeta"))).ok();
+                (self.assets.join(format!("textures/{id}.png")), meta.and_then(|m| flipbook(&serde_json::from_slice(&m).ok()?)))
+            }
+        };
         // Flowing liquids are drawn from a quarter of their 32x32 frames.
         let quad = id.ends_with("_flow");
-        let image = match meta.and_then(|m| flipbook(&serde_json::from_slice(&m).ok()?)) {
+        let image = match book {
             Some(book) => {
                 let strip = Texture::load_frames(&file, quad).ok()?;
                 let still = strip.first()?.clone();

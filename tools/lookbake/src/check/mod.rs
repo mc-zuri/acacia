@@ -1,6 +1,7 @@
 //! `lookbake java-check`: our bake of every Java block state against the game's own, from a dump
 //! of its baked quads (written by `tools/parity/harnesses/bake/BakeOracle.java`).
 
+pub mod bedrock;
 mod biomes;
 pub mod light;
 mod placed;
