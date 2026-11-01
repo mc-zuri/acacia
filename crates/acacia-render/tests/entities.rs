@@ -213,3 +213,14 @@ fn humanoids_hold_items_in_their_right_hand() {
     let (hilt, tip) = (frame.transform_point3(Vec3::new(-0.5, -0.5, 0.0)), frame.transform_point3(Vec3::new(0.5, 0.5, 0.0)));
     assert!((tip - hilt).normalize().y > 0.8 && (hilt + tip).z < -1.0, "hilt {hilt}, tip {tip}");
 }
+
+#[test]
+fn a_minecart_sits_0_35_below_its_position() {
+    let Some(models) = models() else { return };
+    let query = |name: &str| Value::Num(if name == "model_scale" { 1.0 / 16.0 } else { 0.0 });
+    let model = look(&models, "minecraft:minecart", &[]).0[0].model;
+    let mesh = &models.models()[model as usize].mesh;
+    let skin = mesh.skin(&models.pose("minecraft:minecart", model, &query));
+    let bottom = mesh.vertices.iter().map(|v| skin[v.bone as usize].transform_point3(Vec3::from(v.position)).y).fold(f32::MAX, f32::min);
+    assert!((bottom - (1.0 / 32.0 - 0.35)).abs() < 1e-3, "{bottom}");
+}

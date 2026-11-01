@@ -118,9 +118,10 @@ const MAX_HOPS: usize = 4;
 /// (acacia-molang README, "Rules BDS follows"): the player's `pre_animation` stopped at
 /// `attack_time` before setting `tcos0`, and its controllers never left first person.
 pub(super) const BUILT_IN: [(&str, f32); 11] = [
-    // A minecart on level track: unset, its `move` animation left the cart 18.5 pixels up.
+    // A minecart on level track, in blocks: its position is 0.35 above its wheels, as a player's
+    // is at its eyes. Unset, its `move` animation left the cart 18.5 pixels up.
     ("rail_offset.x", 0.0),
-    ("rail_offset.y", 0.0),
+    ("rail_offset.y", -0.35),
     ("rail_offset.z", 0.0),
     ("rail_rotation.z", 0.0),
     ("gliding_speed_value", 1.0),
