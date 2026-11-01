@@ -21,6 +21,9 @@ pub struct Vehicle {
     pub kind: Option<String>,
     /// In the controlling seat (link type Rider) rather than a passenger seat.
     pub driver: bool,
+    /// Where the vehicle was when the ride began: a vehicle the client predicts starts from there, and the
+    /// server's moves of it after the link (one puts it at the rider's standing eye) are not the client's.
+    pub mounted_at: Option<Vec3f>,
 }
 
 /// Where and how an entity spawned (wire position, degrees).
@@ -149,6 +152,7 @@ impl Riding {
             runtime_id: known.map(|s| s.runtime_id),
             kind: known.map(|s| s.kind.clone()),
             driver: link.r#type == LINK_RIDER,
+            mounted_at: None,
         });
     }
 }

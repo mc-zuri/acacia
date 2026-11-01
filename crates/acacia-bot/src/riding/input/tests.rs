@@ -174,3 +174,15 @@ fn a_horse_the_rider_does_not_steer_is_not_predicted() {
         assert_eq!(Seat::of(&s).unwrap().predicted.is_some(), steered, "flags {flags:#x}");
     }
 }
+
+/// A ride keeps where the vehicle was when it began: the server's later moves of the horse (one puts it at the
+/// rider's standing eye) do not move where the client starts predicting it.
+#[test]
+fn a_ride_keeps_where_the_vehicle_was_when_it_began() {
+    let mut s = GameState::new(crate::state::Trackers { entities: true, ..Default::default() }, ME_RUNTIME);
+    (s.player.unique_entity_id, s.player.position) = (ME_UNIQUE, v(0.0, 70.0, 0.0));
+    spawn(&mut s, 7, 70, "minecraft:horse", v(5.0, 62.5, 5.0));
+    link(&mut s, 70, 1);
+    spawn(&mut s, 7, 70, "minecraft:horse", v(0.0, 64.12, 0.0));
+    assert_eq!(s.riding.vehicle.as_ref().and_then(|v| v.mounted_at.clone()), Some(v(5.0, 62.5, 5.0)));
+}
