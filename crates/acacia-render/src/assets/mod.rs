@@ -76,13 +76,14 @@ impl Pack {
         }
     }
 
-    /// First variant of a terrain texture. Arrays hold legacy data-value variants or random
-    /// variations; leaves list `[fancy, opaque]`.
+    /// A terrain texture's first variant, or the one `name#index` picks. Arrays hold legacy data-value
+    /// variants or random variations; leaves list `[fancy, opaque]`, repeaters `[off, on]`.
     pub fn texture(&self, name: &str) -> Option<TextureRef> {
+        let (name, variant) = name.split_once('#').map_or((name, 0), |(n, i)| (n, i.parse().unwrap_or(0)));
         let entry = self.terrain.get(name)?;
         let quad = entry.get("quad").and_then(Value::as_i64) == Some(1);
         let first = match entry.get("textures")? {
-            Value::Array(a) => a.first()?,
+            Value::Array(a) => a.get(variant).or(a.first())?,
             v => v,
         };
         match first {
@@ -105,4 +106,20 @@ impl Pack {
 /// The image file for a texture path under `root`, trying `.png` then `.tga`.
 pub fn image_file(root: &Path, path: &str) -> Option<PathBuf> {
     ["png", "tga"].iter().map(|ext| root.join(format!("{path}.{ext}"))).find(|p| p.is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_texture_name_can_pick_a_variant() {
+        let terrain = serde_json::json!({ "repeater_up": { "textures": ["textures/blocks/repeater_off", "textures/blocks/repeater_on"] } });
+        let Value::Object(terrain) = terrain else { unreachable!() };
+        let pack = Pack { root: PathBuf::new(), blocks: Map::new(), terrain, flipbooks: HashMap::new() };
+        let path = |name| pack.texture(name).unwrap().path;
+        assert_eq!(path("repeater_up"), "textures/blocks/repeater_off");
+        assert_eq!(path("repeater_up#1"), "textures/blocks/repeater_on");
+        assert_eq!(path("repeater_up#5"), "textures/blocks/repeater_off");
+    }
 }

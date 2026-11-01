@@ -180,7 +180,16 @@ fn face_names(pack: &Pack, state: &BlockState) -> Option<[String; 6]> {
             _ => None,
         })
         .or_else(|| pack.texture(name).map(|_| std::array::from_fn(|_| name.to_owned())))?;
-    Some(facing::orient(faces, state))
+    Some(facing::orient(lit(faces, state), state))
+}
+
+/// A powered repeater or comparator, or an open barrel, takes the second image its texture lists.
+fn lit(faces: [String; 6], state: &BlockState) -> [String; 6] {
+    let on = short_name(state.name).starts_with("powered_") || state.property("output_lit_bit") == Some("1") || state.property("open_bit") == Some("1");
+    faces.map(|f| match f.as_str() {
+        "repeater_up" | "comparator_up" | "barrel_top" if on => format!("{f}#1"),
+        _ => f,
+    })
 }
 
 fn build_block(state: &BlockState, faces: Option<[String; 6]>, textures: &mut Textures) -> RenderBlock {
@@ -306,5 +315,26 @@ impl<'a> Textures<'a> {
         let r = Resolved { layer, alpha: image.alpha(), overlay: tex.overlay };
         self.atlas.layers.push(image);
         Some(r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_powered_repeater_or_an_open_barrel_takes_its_lit_image() {
+        let registry = BlockRegistry::vanilla();
+        let faces = |name: &str, props: &str, texture: &str| {
+            let state = registry.get(registry.find(name, props).unwrap()).unwrap();
+            lit(std::array::from_fn(|_| texture.to_owned()), state)[0].clone()
+        };
+        let repeater = registry.states_of("minecraft:powered_repeater").next().unwrap().1.properties;
+        assert_eq!(faces("minecraft:powered_repeater", repeater, "repeater_up"), "repeater_up#1");
+        let repeater = registry.states_of("minecraft:unpowered_repeater").next().unwrap().1.properties;
+        assert_eq!(faces("minecraft:unpowered_repeater", repeater, "repeater_up"), "repeater_up");
+        assert_eq!(faces("minecraft:barrel", "facing_direction=1,open_bit=1", "barrel_top"), "barrel_top#1");
+        assert_eq!(faces("minecraft:barrel", "facing_direction=1,open_bit=0", "barrel_top"), "barrel_top");
+        assert_eq!(faces("minecraft:barrel", "facing_direction=1,open_bit=1", "barrel_side"), "barrel_side");
     }
 }
