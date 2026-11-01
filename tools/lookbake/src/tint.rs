@@ -1,7 +1,7 @@
 //! Which Java blocks tint, and with what: Java's `BlockColors`. A model's `tintindex` says which
 //! of the block's faces take the colour.
 
-use acacia_render::blocks::Tint;
+use acacia_render::blocks::{Tint, tint};
 
 use crate::mapping::JavaState;
 
@@ -29,18 +29,9 @@ pub fn of(java: &JavaState, index: i32) -> Tint {
             let age = number("age").min(7);
             Tint::Fixed([age * 32, 255 - age * 8, age * 4])
         }
-        "redstone_wire" => Tint::Fixed(redstone(number("power"))),
+        "redstone_wire" => Tint::Fixed(tint::redstone(number("power"))),
         _ => Tint::None,
     }
-}
-
-/// `RedStoneWireBlock`'s colour per signal strength.
-fn redstone(power: u8) -> [u8; 3] {
-    let f = f32::from(power.min(15)) / 15.0;
-    let red = f * 0.6 + if power > 0 { 0.4 } else { 0.3 };
-    let green = (f * f * 0.7 - 0.5).clamp(0.0, 1.0);
-    let blue = (f * f * 0.6 - 0.7).clamp(0.0, 1.0);
-    [red, green, blue].map(|c| (c * 255.0) as u8)
 }
 
 #[cfg(test)]

@@ -232,7 +232,7 @@ fn build_block(state: &BlockState, faces: Option<[String; 6]>, textures: &mut Te
         shape,
         layer,
         textures: resolved.map(|r| r.layer),
-        tint: tint::faces(name),
+        tint: tint::faces(state),
         material,
         turns: facing::turns(state),
         random: None,
