@@ -198,15 +198,16 @@ pub(crate) fn shulker_pose(facing: u8, openness: f64) -> Pose {
     };
     let eased = (1.0 - (1.0 - openness).powi(3)) as f32;
     let centre = Vec3::new(0.0, 8.0, 0.0);
-    // A bone at the origin turned by `r` and moved by `lift`, as the pose's degrees and pixels.
+    // A bone at the origin turned by `r` about the box's centre and moved by `lift`, as the pose's degrees and pixels.
     let bone = |name: &str, r: Mat3, lift: f32| {
         let (z, y, x) = Quat::from_mat3(&r).to_euler(EulerRot::ZYX);
-        let position = centre - r * centre + turn * Vec3::new(0.0, lift, 0.0);
+        let position = centre - r * centre + Vec3::new(0.0, lift, 0.0);
         BonePose { bone: name.into(), rotation: [-x.to_degrees(), y.to_degrees(), -z.to_degrees()], position: position.to_array(), scale: [1.0; 3] }
     };
     let spin = Mat3::from_rotation_y((270.0 * eased).to_radians());
     let head = BonePose { bone: "head".into(), rotation: [0.0; 3], position: [0.0; 3], scale: [0.0; 3] };
-    Pose::bones(vec![bone("base", turn, 0.0), bone("lid", turn * spin, 8.0 * eased), head])
+    // The lid and the head hang from the base, so they turn with it.
+    Pose::bones(vec![bone("base", turn, 0.0), bone("lid", spin, 8.0 * eased), head])
 }
 
 /// Degrees a banner's flag swings from its rest tilt: Java's `BannerRenderer`, a 100-tick cycle
@@ -249,9 +250,9 @@ mod tests {
     #[test]
     fn a_shulker_box_faces_its_facing_and_its_lid_rises() {
         let source = r#"{"format_version": "1.12.0", "minecraft:geometry": [{"description": {"identifier": "geometry.shulker.v1.8", "texture_width": 64, "texture_height": 64},
-            "bones": [{"name": "lid", "pivot": [0, 0, 0], "cubes": [{"origin": [-8, 4, -8], "size": [16, 12, 16], "uv": [0, 0]}]},
+            "bones": [{"name": "lid", "parent": "base", "pivot": [0, 0, 0], "cubes": [{"origin": [-8, 4, -8], "size": [16, 12, 16], "uv": [0, 0]}]},
                       {"name": "base", "pivot": [0, 0, 0], "cubes": [{"origin": [-8, 0, -8], "size": [16, 8, 16], "uv": [0, 28]}]},
-                      {"name": "head", "pivot": [0, 12, 0], "cubes": [{"origin": [-3, 6, -3], "size": [6, 6, 6], "uv": [0, 52]}]}]}]}"#;
+                      {"name": "head", "parent": "base", "pivot": [0, 12, 0], "cubes": [{"origin": [-3, 6, -3], "size": [6, 6, 6], "uv": [0, 52]}]}]}]}"#;
         let geometry = crate::entity::geometry::parse(source);
         let mesh = crate::entity::bake::bake(&geometry["geometry.shulker.v1.8"]);
         let bone = |name: &str| mesh.bones.iter().position(|b| b == name).unwrap();
@@ -260,6 +261,8 @@ mod tests {
         assert!(near(at(1, 0.0, "lid", [0.0, 16.0, 0.0]), [0.0, 16.0, 0.0]));
         assert!(near(at(1, 1.0, "lid", [0.0, 16.0, 0.0]), [0.0, 24.0, 0.0]));
         assert!(near(at(0, 0.0, "base", [0.0, 0.0, 0.0]), [0.0, 16.0, 0.0]));
+        // Facing down, the shut lid's top is at the floor.
+        assert!(near(at(0, 0.0, "lid", [0.0, 16.0, 0.0]), [0.0, 0.0, 0.0]));
         assert!(near(at(2, 0.0, "lid", [0.0, 16.0, 0.0]), [0.0, 8.0, -8.0]));
         assert!(near(at(5, 1.0, "lid", [0.0, 16.0, 0.0]), [16.0, 8.0, 0.0]));
         assert!(near(at(1, 0.0, "head", [0.0, 12.0, 0.0]), [0.0, 12.0, 0.0]) && near(at(1, 0.0, "head", [3.0, 6.0, 3.0]), [0.0, 12.0, 0.0]));
