@@ -5,6 +5,7 @@
 mod boat;
 mod exit;
 mod horse;
+pub(crate) use horse::steered;
 pub(crate) mod input;
 pub(crate) mod keys;
 mod tick;

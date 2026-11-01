@@ -1,7 +1,7 @@
 use acacia_client::proto::packets::{AddEntity, SetEntityData, SetEntityLink};
 use acacia_client::proto::types::{
     EntityProperties, Link, MetadataDictionaryItem, MetadataDictionaryItemKey, MetadataDictionaryItemType,
-    MetadataDictionaryItemValue, MetadataDictionaryItemValueDefault,
+    MetadataDictionaryItemValue, MetadataDictionaryItemValueDefault, MetadataFlags1,
 };
 use acacia_client::proto::RawPacket;
 
@@ -144,7 +144,33 @@ fn only_boats_and_true_horses_are_predicted() {
     ] {
         let mut s = state();
         spawn(&mut s, 7, 70, kind, v(5.0, 62.5, 5.0));
+        s.apply(&mount_flags(7, MetadataFlags1::SADDLED.0 | MetadataFlags1::TAMED.0 | MetadataFlags1::WASD_CONTROLLED.0)).unwrap();
         link(&mut s, 70, 1);
         assert_eq!(Seat::of(&s).unwrap().predicted.is_some(), predicted, "{kind}");
+    }
+}
+
+fn mount_flags(runtime_id: u64, flags: i64) -> RawPacket {
+    let item = MetadataDictionaryItem {
+        key: MetadataDictionaryItemKey::Flags,
+        r#type: MetadataDictionaryItemType::Long,
+        legacy_type: 7,
+        value: MetadataDictionaryItemValue::Flags(MetadataFlags1(flags)),
+    };
+    raw(&SetEntityData { runtime_entity_id: runtime_id, metadata: vec![item], properties: EntityProperties { ints: vec![], floats: vec![] }, tick: 0 })
+}
+
+/// A horse the rider does not steer (untamed, or tamed with no saddle: the server does not mark it
+/// WASD-controlled) is the server's to move: the client reports its seat, not a predicted horse.
+#[test]
+fn a_horse_the_rider_does_not_steer_is_not_predicted() {
+    for flags in [0, MetadataFlags1::TAMED.0, MetadataFlags1::SADDLED.0 | MetadataFlags1::TAMED.0 | MetadataFlags1::WASD_CONTROLLED.0] {
+        let mut s = GameState::new(crate::state::Trackers { entities: true, ..Default::default() }, ME_RUNTIME);
+        (s.player.unique_entity_id, s.player.position) = (ME_UNIQUE, v(0.0, 70.0, 0.0));
+        spawn(&mut s, 7, 70, "minecraft:horse", v(5.0, 62.5, 5.0));
+        s.apply(&mount_flags(7, flags)).unwrap();
+        link(&mut s, 70, 1);
+        let steered = flags & MetadataFlags1::WASD_CONTROLLED.0 != 0;
+        assert_eq!(Seat::of(&s).unwrap().predicted.is_some(), steered, "flags {flags:#x}");
     }
 }

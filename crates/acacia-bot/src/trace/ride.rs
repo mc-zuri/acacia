@@ -150,8 +150,12 @@ impl Rider {
         if !vehicle.kind.as_deref().is_some_and(|k| HORSES.contains(&k)) {
             return false;
         }
+        let Some(e) = vehicle.runtime_id.and_then(|id| state.entities.get(id)) else { return false };
+        if !crate::riding::steered(e) {
+            self.horse = None;
+            return false;
+        }
         if self.horse.as_ref().is_none_or(|h| h.0 != vehicle.unique_id) {
-            let Some(e) = vehicle.runtime_id.and_then(|id| state.entities.get(id)) else { return false };
             let Some(&speed) = e.attributes.get("minecraft:movement") else { return false };
             let strength = e.attributes.get("minecraft:horse.jump_strength").copied().unwrap_or_default();
             let mut st = acacia_physics::horse([e.position.x, e.position.y, e.position.z], e.yaw, speed);

@@ -2,15 +2,23 @@
 //! seated input, as the vanilla client predicts the horse it rides. Physics: `acacia_physics::horse_tick`.
 
 use acacia_client::proto::packets::PlayerAuthInput;
-use acacia_client::proto::types::{Vec2f, Vec3f};
+use acacia_client::proto::types::{MetadataFlags1, Vec2f, Vec3f};
 use acacia_physics::{self as physics, HorseJump, PlayerState, RiderInput};
 
 use super::keys::{keys, report_jump, report_keys};
+use crate::state::Entity;
 use crate::world::PhysicsWorld;
 use crate::Bot;
 
 /// Horse-like vehicles the bot can steer.
 const HORSES: &[&str] = &["minecraft:horse", "minecraft:donkey", "minecraft:mule"];
+
+/// Whether the rider steers this mount, as the server states it with the WASD-controlled flag (a tamed,
+/// saddled horse). The client predicts only such a mount; any other (an untamed horse, one with no
+/// saddle) the server moves, and the rider only follows it.
+pub(crate) fn steered(e: &Entity) -> bool {
+    e.metadata.flags().contains(MetadataFlags1::WASD_CONTROLLED)
+}
 
 /// The simulated horse of the current ride.
 pub(crate) struct HorseSim {
@@ -32,13 +40,19 @@ impl Bot {
         let (Some(world), Some(movement)) = (&self.world, &mut self.movement) else { return false };
         let (Some(view), Some(registry)) = (world.view(), world.registry()) else { return false };
         let (unique_id, runtime_id) = (vehicle.unique_id, vehicle.runtime_id);
+        let Some(e) = runtime_id.and_then(|id| self.state.entities.get(id)) else { return false };
+        if !steered(e) {
+            self.ride.horse = None;
+            return false;
+        }
         if self.ride.horse.as_ref().is_none_or(|h| h.unique_id != unique_id) {
-            let Some(e) = runtime_id.and_then(|id| self.state.entities.get(id)) else { return false };
             let Some(&speed) = e.attributes.get("minecraft:movement") else { return false };
             let feet = [e.position.x, e.position.y, e.position.z];
             let strength = e.attributes.get("minecraft:horse.jump_strength").copied().unwrap_or_default();
             tracing::debug!(speed, strength, "driving a horse");
-            self.ride.horse = Some(HorseSim { unique_id, st: physics::horse(feet, e.yaw, speed), jump: HorseJump::new(strength), jump_held: false });
+            let mut st = physics::horse(feet, e.yaw, speed);
+            st.rules = movement.rules;
+            self.ride.horse = Some(HorseSim { unique_id, st, jump: HorseJump::new(strength), jump_held: false });
         }
         let Some(horse) = self.ride.horse.as_mut() else { return false };
         if let Some(c) = movement.vehicle_correction.take() {
