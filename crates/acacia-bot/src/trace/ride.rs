@@ -43,6 +43,9 @@ pub(super) struct Rider {
     /// The last seat the server gave the player: the client keeps it for a vehicle that gives none (a minecart sits
     /// at the boat's 1.02001 of before).
     last_seat: Option<Vec3f>,
+    /// Every entity the server moves, as the client follows it (by runtime id), with the server's moves and motions
+    /// since the last input: a horse the player mounts starts its prediction where the client drew it.
+    followed: std::collections::HashMap<u64, (Follower, Vec<(Vec3, bool, bool)>)>,
     /// The horse the player steers, as the client predicts it: (unique id, its state, its jump, the jump key held).
     horse: Option<(i64, acacia_physics::PlayerState, acacia_physics::HorseJump, bool)>,
     /// The boat the player steers, as the client predicts it: (unique id, the boat).
@@ -158,7 +161,8 @@ impl Rider {
         if self.horse.as_ref().is_none_or(|h| h.0 != vehicle.unique_id) {
             let Some(&speed) = e.attributes.get("minecraft:movement") else { return false };
             let strength = e.attributes.get("minecraft:horse.jump_strength").copied().unwrap_or_default();
-            let mut st = acacia_physics::horse([e.position.x, e.position.y, e.position.z], e.yaw, speed);
+            let drawn = vehicle.runtime_id.and_then(|id| self.followed.get(&id)).map(|(f, _)| f.pos);
+            let mut st = acacia_physics::horse(drawn.unwrap_or([e.position.x, e.position.y, e.position.z]), e.yaw, speed);
             st.rules = rules;
             self.horse = Some((vehicle.unique_id, st, acacia_physics::HorseJump::new(strength), false));
         }
@@ -239,6 +243,32 @@ impl Rider {
             && *left == id
         {
             events.push((v, full, motion));
+        }
+        if !motion || self.followed.contains_key(&id) {
+            self.followed.entry(id).or_insert_with(|| (Follower::resumed(v, true, 0), Vec::new())).1.push((v, full, motion));
+        }
+    }
+
+    /// The client's following of the entities the server moves, for the tick of input `tick`: the moves since the last
+    /// input, then the step and the lerp. A vehicle the player rides is the client's to place: the server's moves of it
+    /// are dropped.
+    pub(super) fn follow(&mut self, state: &GameState, tick: u64) {
+        let ridden = state.riding.vehicle.as_ref().and_then(|v| v.runtime_id);
+        let now = tick as i64 * TICK_NS;
+        self.followed.retain(|id, _| state.entities.get(*id).is_some());
+        for (id, (follower, events)) in &mut self.followed {
+            if Some(*id) == ridden {
+                events.clear();
+                continue;
+            }
+            for (v, full, motion) in events.drain(..) {
+                if motion {
+                    follower.add_motion(v, now - PACKET_OFFSET_NS);
+                } else {
+                    follower.add_move(v, full, now - PACKET_OFFSET_NS);
+                }
+            }
+            follower.tick(now);
         }
     }
 

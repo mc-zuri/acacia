@@ -299,6 +299,7 @@ pub fn replay_with(events: &[Event], tolerance: f32, resync: bool, rules: Rules)
                 movement.recorded_want_down = Some(rec.input_data.contains(&F::WantDown));
                 // Riding (the client's rules): the seated input, the player's own simulation resuming after.
                 if rules == Rules::Client {
+                    rider.follow(&state, rec.tick);
                     let was_riding = rider.riding();
                     let ride = match (world.view(), world.registry()) {
                         (Some(view), Some(registry)) => rider.tick(
