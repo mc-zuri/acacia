@@ -44,9 +44,11 @@ struct Spawned {
 #[derive(Debug, Default)]
 pub struct Riding {
     pub vehicle: Option<Vehicle>,
-    /// The own seat offset from the vehicle (`SetEntityData` RiderSeatPosition), while riding.
+    /// The own seat offset from the vehicle (`SetEntityData` RiderSeatPosition). It is the player's own
+    /// actor data, kept across rides: the server sends it only when it changes, so a second ride of the
+    /// same kind of vehicle comes with none.
     pub seat_offset: Option<Vec3f>,
-    /// The own seat's metadata.
+    /// The own seat's metadata (kept across rides, as `seat_offset`).
     seat: Metadata,
     spawned: HashMap<i64, Spawned>,
     /// Every linked rider's vehicle, by unique ids (the local player's included).
@@ -81,11 +83,10 @@ impl Riding {
         self.seat.seat_turn()
     }
 
-    /// Forgets the seat without waiting for the server, as the vanilla client does when it dismounts.
+    /// Forgets the vehicle without waiting for the server, as the vanilla client does when it dismounts.
+    /// The seat data stays: it is the player's, and the server does not send it again unchanged.
     pub(crate) fn leave(&mut self) {
         self.vehicle = None;
-        self.seat_offset = None;
-        self.seat = Metadata::default();
     }
 
     pub fn apply(&mut self, packet: &RawPacket, me: &Me) -> Result<(), DecodeError> {

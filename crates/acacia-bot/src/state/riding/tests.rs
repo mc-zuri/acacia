@@ -35,6 +35,32 @@ fn mount_and_dismount_from_links() {
     assert!(!r.is_riding());
 }
 
+/// The server sends the seat only when it changes: a second ride on the same kind of vehicle comes with
+/// no seat, and the one from the first ride holds.
+#[test]
+fn the_seat_is_kept_for_the_next_ride() {
+    use acacia_client::proto::types::{
+        EntityProperties, MetadataDictionaryItem, MetadataDictionaryItemKey, MetadataDictionaryItemType, MetadataDictionaryItemValue,
+    };
+    let seat = Vec3f { x: 0.0, y: 2.32, z: -0.2 };
+    let item = MetadataDictionaryItem {
+        key: MetadataDictionaryItemKey::RiderSeatPosition,
+        r#type: MetadataDictionaryItemType::Vec3f,
+        legacy_type: 0,
+        value: MetadataDictionaryItemValue::Default(MetadataDictionaryItemValueDefault::Vec3f(seat.clone())),
+    };
+    let data = SetEntityData { runtime_entity_id: ME.runtime_entity_id, metadata: vec![item], properties: EntityProperties { ints: vec![], floats: vec![] }, tick: 0 };
+    let mut r = Riding::default();
+    r.apply(&add_entity(7, 70, "minecraft:horse", vec![]), &ME).unwrap();
+    r.apply(&set_link(70, ME.unique_entity_id, LINK_RIDER), &ME).unwrap();
+    r.apply(&raw(&data), &ME).unwrap();
+    r.apply(&set_link(70, ME.unique_entity_id, LINK_REMOVE), &ME).unwrap();
+    r.leave();
+    r.apply(&set_link(70, ME.unique_entity_id, LINK_RIDER), &ME).unwrap();
+    assert!(r.is_riding());
+    assert_eq!(r.seat_offset, Some(seat));
+}
+
 #[test]
 fn other_riders_links_are_kept_until_removed() {
     let mut r = Riding::default();
