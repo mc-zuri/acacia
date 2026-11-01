@@ -24,9 +24,12 @@ pub struct Cube {
 pub enum Uv {
     /// Top-left of the unfolded box.
     Box([f32; 2]),
-    /// `(uv, uv_size)` per face in [`FACES`] order.
-    Faces([Option<([f32; 2], [f32; 2])>; 6]),
+    /// Per face in [`FACES`] order.
+    Faces([Option<FaceUv>; 6]),
 }
+
+/// `(uv, uv_size, quarter turns clockwise)`.
+pub type FaceUv = ([f32; 2], [f32; 2], u8);
 
 /// Per-face UV keys, in the face order of [`super::bake`].
 pub const FACES: [&str; 6] = ["west", "east", "up", "down", "south", "north"];
@@ -186,14 +189,22 @@ fn bone(v: &RawBone, texture: [f32; 2]) -> Option<Bone> {
     let num = |v: &RawBone, k: &str| v.get(k).and_then(Value::as_f64).map(|f| f as f32);
     let cubes = v.get("cubes").and_then(Value::as_array).filter(|_| !flag("neverRender"));
     let cubes = cubes.into_iter().flatten().filter_map(Value::as_object).filter_map(|c| {
-        let uv = match c.get("uv")? {
-            Value::Object(faces) => Uv::Faces(FACES.map(|f| {
-                let face = faces.get(f)?;
-                Some((vec(face.get("uv"))?, vec(face.get("uv_size"))?))
-            })),
-            other => Uv::Box(vec(Some(other))?),
-        };
         let (origin, size): ([f32; 3], [f32; 3]) = (vec(c.get("origin"))?, vec(c.get("size"))?);
+        // As the game reads them: no `uv` is box UV at the corner, no `uv_size` the face's own size.
+        let uv = match c.get("uv") {
+            None => Uv::Box([0.0, 0.0]),
+            Some(Value::Object(faces)) => Uv::Faces(std::array::from_fn(|i| {
+                let face = faces.get(FACES[i])?;
+                let own = match i {
+                    0 | 1 => [size[2], size[1]],
+                    2 | 3 => [size[0], size[2]],
+                    _ => [size[0], size[1]],
+                };
+                let turns = face.get("uv_rotation").and_then(Value::as_i64).map_or(0, |r| (r.rem_euclid(360) / 90) as u8);
+                Some((vec(face.get("uv"))?, vec(face.get("uv_size")).unwrap_or(own), turns))
+            })),
+            Some(other) => Uv::Box(vec(Some(other))?),
+        };
         // Without a pivot a cube turns around its centre.
         let centre = [0, 1, 2].map(|i| origin[i] + size[i] / 2.0);
         Some(Cube {
@@ -214,4 +225,26 @@ fn bone(v: &RawBone, texture: [f32; 2]) -> Option<Bone> {
         cubes: cubes.collect(),
         polys: v.get("poly_mesh").filter(|_| !flag("neverRender")).and_then(|m| polys(m, texture)).unwrap_or_default(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cubes_read_as_the_game_reads_them() {
+        let data = r#"{ "format_version": "1.12.0", "minecraft:geometry": [{
+            "description": { "identifier": "geometry.test", "texture_width": 32, "texture_height": 32 },
+            "bones": [{ "name": "b", "pivot": [0, 0, 0], "cubes": [
+                { "origin": [0, 0, 0], "size": [4, 4, 4] },
+                { "origin": [-8, -4, 0], "size": [16, 16, 0], "uv": { "south": { "uv": [0, 0] }, "up": { "uv": [1, 2], "uv_size": [3, 4], "uv_rotation": 90 } } }
+            ] }]
+        }] }"#;
+        let geometry = parse(data).remove("geometry.test").unwrap();
+        let cubes = &geometry.bones[0].cubes;
+        assert_eq!(cubes[0].uv, Uv::Box([0.0, 0.0]));
+        let Uv::Faces(faces) = &cubes[1].uv else { panic!("per-face uv") };
+        assert_eq!(faces[4], Some(([0.0, 0.0], [16.0, 16.0], 0)));
+        assert_eq!(faces[2], Some(([1.0, 2.0], [3.0, 4.0], 1)));
+    }
 }

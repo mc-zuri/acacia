@@ -145,13 +145,15 @@ fn push_cube(out: &mut Vec<Vertex>, cube: &Cube, matrix: Mat4, texture: [f32; 2]
     let min = Vec3::from(cube.origin) - cube.inflate;
     let max = Vec3::from(cube.origin) + Vec3::from(cube.size) + cube.inflate;
     let rects = match &cube.uv {
-        Uv::Box(uv) => box_rects(*uv, cube.size, cube.mirror).map(Some),
-        Uv::Faces(faces) => faces.map(|f| f.map(|([u, v], [w, h])| [u, v, w, h])),
+        Uv::Box(uv) => box_rects(*uv, cube.size, cube.mirror).map(|r| Some((r, 0))),
+        Uv::Faces(faces) => faces.map(|f| f.map(|([u, v], [w, h], turns)| ([u, v, w, h], turns))),
     };
     for ((normal, corners), rect) in FACE_CORNERS.iter().zip(rects) {
-        let Some([u, v, w, h]) = rect else { continue };
+        let Some(([u, v, w, h], turns)) = rect else { continue };
         let normal = matrix.transform_vector3(Vec3::from(*normal)).normalize_or_zero().to_array();
-        let uvs = [[u, v], [u + w, v], [u + w, v + h], [u, v + h]];
+        let mut uvs = [[u, v], [u + w, v], [u + w, v + h], [u, v + h]];
+        // Turning the image clockwise moves each corner's texel to the next corner.
+        uvs.rotate_right(usize::from(turns));
         let vertex = |i: usize| {
             let pick = corners[i];
             let p = Vec3::new(
@@ -187,6 +189,18 @@ mod tests {
         let (lo, hi) = bounds(&bake(&Geometry { texture_size: [64.0, 64.0], bones: vec![bone] }));
         assert!((lo * 16.0 - Vec3::new(-6.0, 12.0, -9.0)).abs().max_element() < 1e-3, "{lo}");
         assert!((hi * 16.0 - Vec3::new(6.0, 22.0, 9.0)).abs().max_element() < 1e-3, "{hi}");
+    }
+
+    #[test]
+    fn a_face_turned_a_quarter_puts_its_top_left_texel_at_the_top_right() {
+        let mut faces = [None; 6];
+        faces[2] = Some(([0.0, 0.0], [16.0, 16.0], 1));
+        let flat = Cube { uv: Uv::Faces(faces), ..cube([0.0, 0.0, 0.0], [16.0, 0.0, 16.0]) };
+        let bone = Bone { name: "b".into(), cubes: vec![flat], ..Default::default() };
+        let mesh = bake(&Geometry { texture_size: [16.0, 16.0], bones: vec![bone] });
+        // The up face's corners run top-left, top-right, bottom-right, bottom-left: [0, 1, 2, 0, 2, 3].
+        let up = &mesh.vertices[0..6];
+        assert_eq!((up[0].uv, up[1].uv, up[2].uv, up[5].uv), ([0.0, 1.0], [0.0, 0.0], [1.0, 0.0], [1.0, 1.0]));
     }
 
     #[test]
