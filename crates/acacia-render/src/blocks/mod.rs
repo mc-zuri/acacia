@@ -4,6 +4,7 @@ pub mod cull;
 mod facing;
 pub mod fluid;
 mod lever;
+mod rail;
 pub mod light;
 pub mod model;
 pub mod placed;
@@ -201,6 +202,11 @@ fn build_block(state: &BlockState, faces: Option<[String; 6]>, textures: &mut Te
         "lever" => {
             let (direction, thrown) = (state.property("lever_direction").unwrap_or_default(), state.property("open_bit") == Some("1"));
             Shape::Model(lever::faces(direction, thrown, textures.resolve("cobblestone").layer, textures.resolve("lever").layer))
+        }
+        "rail" | "golden_rail" | "detector_rail" | "activator_rail" => {
+            let direction = state.property("rail_direction").and_then(|d| d.parse().ok()).unwrap_or(0);
+            let image = rail::texture(name, direction, state.property("rail_data_bit") == Some("1"));
+            Shape::Model(rail::faces(direction, textures.resolve(image).layer))
         }
         _ => shape,
     };
