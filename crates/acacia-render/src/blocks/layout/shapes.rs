@@ -420,7 +420,8 @@ fn rail(state: &State, ctx: &Ctx) -> Model {
         let d = 8.0 * SQRT_2;
         let slope = plane([0.0, 9.0, 8.0 - d], [16.0, 9.0, 8.0 + d], &[Dir::Up, Dir::Down], "rail", FULL, false)
             .turned(Rotation { origin: [8.0, 9.0, 8.0], axis: 0, angle: -45.0 });
-        let y = quarter(&|y| Dir::North.turned(0, y) == towards);
+        // Turned by -45 about x, the sheet rises to the south: that end goes the way the rail climbs.
+        let y = quarter(&|y| Dir::South.turned(0, y) == towards);
         return Model::new(vec![slope], tex).without_ao().turn(0, y);
     }
     let curve = match dir {
@@ -878,5 +879,29 @@ pub fn generate(state: &State, ctx: &Ctx) -> Vec<Model> {
         "PointedDripstone" => one(pointed_dripstone(state, ctx)),
         s if BOX_SHAPES.contains(&s) => one(box_shape(state, ctx)),
         _ => fallback(state, ctx).into_iter().collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blocks::layout::element::bake;
+
+    #[test]
+    fn a_rail_climbs_the_way_its_direction_says() {
+        let faces: Vec<String> = std::array::from_fn::<_, 6, _>(|_| "rail".to_owned()).to_vec();
+        let faces: Faces = faces.try_into().unwrap();
+        let never = |_: &str| false;
+        let ctx = Ctx { shape: "Rail", faces: &faces, tint_faces: None, tints: &never, has_image: &never };
+        // 2 rises east, 3 west, 4 north, 5 south: the high edge is a block up on that side.
+        for (direction, high) in [("2", [16.0, f32::NAN]), ("3", [0.0, f32::NAN]), ("4", [f32::NAN, 0.0]), ("5", [f32::NAN, 16.0])] {
+            let props = [("rail_direction", direction)];
+            let state = State { name: "rail", props: &props, collision: &[], outline: None };
+            let up = bake(&rail(&state, &ctx)).into_iter().next().unwrap();
+            let top: Vec<[f32; 3]> = up.corners.iter().filter(|c| c[1] > 16.5).copied().collect();
+            assert_eq!(top.len(), 2, "{direction}");
+            let (axis, want) = if high[0].is_nan() { (2, high[1]) } else { (0, high[0]) };
+            assert!(top.iter().all(|c| (c[axis] - want).abs() < 1e-3), "{direction}: {top:?}");
+        }
     }
 }
