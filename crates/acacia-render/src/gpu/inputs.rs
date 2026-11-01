@@ -78,6 +78,11 @@ impl Renderer {
         self.block_models.set_data(data);
     }
 
+    /// The chest at `pos` opened or shut ([`BlockModels::set_lid`](crate::block_models::BlockModels::set_lid)).
+    pub fn set_lid(&mut self, pos: [i32; 3], open: bool) {
+        self.block_models.set_lid(pos, open);
+    }
+
     /// The text on signs, laid out in the UI atlas given to [`Renderer::render`].
     pub fn set_sign_text(&mut self, text: Arc<crate::sign_text::SignTextMap>) {
         self.block_models.set_sign_text(text);

@@ -12,7 +12,7 @@ use rustc_hash::FxHashMap;
 
 use crate::assets::Pack;
 use crate::assets::flipbook::Atlas;
-use crate::blocks::{self, BlockTable, BuildReport, FaceShapes, RenderBlock};
+use crate::blocks::{self, BlockTable, BuildReport, FaceShapes, Layer, RenderBlock, Shape};
 use crate::look::Look;
 
 #[derive(Clone)]
@@ -116,9 +116,11 @@ impl LookPack {
         let block = |id| {
             let state = registry.get(id).expect("id below len");
             let Some(&index) = self.states.get(&state_key(state)) else { return BlockTable::cube(0) };
-            RenderBlock {
-                model: blocks::model::classify(state).map(Arc::new),
-                ..self.blocks[index as usize].clone()
+            let baked = self.blocks[index as usize].clone();
+            match blocks::model::classify(state).map(Arc::new) {
+                // A block drawn as a model draws no shape, though a pack baked before it was a model has one.
+                Some(model) => RenderBlock { model: Some(model), shape: Shape::None, layer: Layer::Invisible, occludes: false, shades: false, ..baked },
+                None => baked,
             }
         };
         let mut table = BlockTable::from_blocks((0..registry.len() as u32).map(block).collect());
@@ -126,5 +128,30 @@ impl LookPack {
         table.lighting = self.look.lighting;
         table.light_shapes = self.light_shapes.clone().into();
         table
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A block drawn as a model draws no shape, though the pack baked a cube for it.
+    #[test]
+    fn a_block_drawn_as_a_model_draws_no_baked_shape() {
+        let registry = BlockRegistry::vanilla();
+        let (id, state) = registry.states_of("minecraft:purple_shulker_box").next().unwrap();
+        let mut pack = LookPack {
+            look: Look::JAVA,
+            blocks: Vec::new(),
+            states: FxHashMap::default(),
+            distinct: FxHashMap::default(),
+            atlas: Atlas::default(),
+            light_shapes: Vec::new(),
+            files: PathBuf::new(),
+        };
+        pack.set_block(state_key(state), BlockTable::cube(1));
+        let table = pack.block_table(registry);
+        let block = table.get(id);
+        assert!(block.model.is_some() && block.shape == Shape::None && block.layer == Layer::Invisible && !block.occludes);
     }
 }

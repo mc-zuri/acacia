@@ -17,6 +17,8 @@ pub const WALL_SIGN: &str = "geometry.acacia.wall_sign";
 /// and under a wall's bracket.
 pub const HANGING_SIGNS: [&str; 3] = ["geometry.acacia.hanging_sign", "geometry.acacia.hanging_sign.attached", "geometry.acacia.hanging_sign.wall"];
 pub const BED: &str = "geometry.acacia.bed";
+/// The pack's shulker (its shell: a base and a lid; the head is not drawn).
+pub const SHULKER_BOX: &str = "geometry.acacia.shulker_box";
 /// Floor and wall geometry per head shape.
 pub const MOB_HEAD: [&str; 2] = ["geometry.acacia.mob_head", "geometry.acacia.mob_head.wall"];
 pub const PLAYER_HEAD: [&str; 2] = ["geometry.acacia.player_head", "geometry.acacia.player_head.wall"];
@@ -57,6 +59,7 @@ pub enum Kind {
     WallHead,
     Banner,
     Frame,
+    ShulkerBox,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -80,6 +83,8 @@ pub struct BlockData {
     pub rotation: Option<f32>,
     /// The other half of a double chest (`pairx`, `pairz`) and whether this half draws both (`pairlead`).
     pub pair: Option<([i32; 2], bool)>,
+    /// A shulker box's `facing`: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
+    pub facing: Option<u8>,
 }
 
 /// A model to draw: its origin sits at `position`.
@@ -119,7 +124,7 @@ impl BlockModel {
                     placed.position = (centre + DVec3::new(f64::from(x) + 0.5, centre.y, f64::from(z) + 0.5)) / 2.0;
                 }
             }
-            Kind::Sign | Kind::WallHead => {}
+            Kind::Sign | Kind::WallHead | Kind::ShulkerBox => {}
         }
         Some(placed)
     }
@@ -140,6 +145,14 @@ pub fn classify(state: &BlockState) -> Option<BlockModel> {
     if name == "bed" {
         let kind = if int("head_piece_bit") == 1 { Kind::BedHead } else { Kind::BedFoot };
         return model(kind, BED, String::new(), f32::from(int("direction")) * 90.0);
+    }
+    if let Some(color) = name.strip_suffix("shulker_box") {
+        let color = match color.strip_suffix('_').unwrap_or(color) {
+            "" => state.property("color").unwrap_or("undyed"),
+            "light_gray" => "silver",
+            color => color,
+        };
+        return model(Kind::ShulkerBox, SHULKER_BOX, format!("textures/entity/shulker/shulker_{color}"), 0.0);
     }
     if let Some(texture) = chest_texture(name) {
         let yaw = match state.property("minecraft:cardinal_direction") {
@@ -251,6 +264,10 @@ mod tests {
         assert_eq!(model("dark_oak_hanging_sign", &["hanging=1", "attached_bit=0", "facing_direction=4"]).unwrap().geometry, HANGING_SIGNS[0]);
         let bracket = model("cherry_hanging_sign", &["hanging=0", "facing_direction=5"]).unwrap();
         assert_eq!((bracket.geometry, bracket.yaw), (HANGING_SIGNS[2], 270.0));
+        for (name, texture) in [("undyed_shulker_box", "undyed"), ("light_gray_shulker_box", "silver"), ("purple_shulker_box", "purple")] {
+            let shulker = model(name, &[]).unwrap();
+            assert_eq!((shulker.kind, shulker.geometry, shulker.texture), (Kind::ShulkerBox, SHULKER_BOX, format!("textures/entity/shulker/shulker_{texture}")));
+        }
     }
 
     #[test]

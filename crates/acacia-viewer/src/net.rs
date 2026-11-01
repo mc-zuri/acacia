@@ -74,6 +74,8 @@ pub enum NetEvent {
     Time(i32),
     /// What the block entities add to block models, when it changes.
     BlockData(Arc<BlockDataMap>),
+    /// The chest at `pos` opened or shut.
+    Lid { pos: [i32; 3], open: bool },
     /// The written signs, when one changes.
     Signs(Arc<crate::sign_text::Texts>),
     Status(String),

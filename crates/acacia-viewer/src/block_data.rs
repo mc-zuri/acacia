@@ -28,7 +28,8 @@ fn data(nbt: &Nbt) -> Option<BlockData> {
         _ => None,
     };
     let pair = int("pairx").zip(int("pairz")).map(|(x, z)| ([x, z], int("pairlead") == Some(1)));
-    let data = BlockData { banner: banner(&nbt.value, None).map(Arc::new), color: int("color").map(|c| c as u8), rotation, pair };
+    let facing = int("facing").map(|f| f as u8);
+    let data = BlockData { banner: banner(&nbt.value, None).map(Arc::new), color: int("color").map(|c| c as u8), rotation, pair, facing };
     (data != BlockData::default()).then_some(data)
 }
 

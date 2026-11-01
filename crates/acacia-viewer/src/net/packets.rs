@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use acacia_bot::Bot;
-use acacia_bot::proto::packets::{AvailableCommands, BiomeDefinitionList, SpawnParticleEffect};
+use acacia_bot::proto::packets::{AvailableCommands, BiomeDefinitionList, BlockEvent, BlockEventType, SpawnParticleEffect};
 use acacia_bot::proto::{DecodeError, Packet, RawPacket};
 use acacia_render::biome::{BiomeColors, BiomeDef};
 
@@ -14,7 +14,7 @@ use crate::{audio, particles};
 
 /// What the bot subscribes to for [`events`].
 pub fn forwarded() -> impl Iterator<Item = u32> {
-    audio::PACKETS.into_iter().chain([SpawnParticleEffect::ID, BiomeDefinitionList::ID, AvailableCommands::ID])
+    audio::PACKETS.into_iter().chain([SpawnParticleEffect::ID, BiomeDefinitionList::ID, AvailableCommands::ID, BlockEvent::ID])
 }
 
 /// The window's events from one packet; `files` is the look pack's.
@@ -27,6 +27,13 @@ pub fn events(bot: &Bot, packet: &RawPacket, files: &Path) -> Result<Vec<NetEven
         let defs = biome_defs(&packet.decode()?);
         tracing::info!(count = defs.len(), "biome definitions");
         return Ok(vec![NetEvent::Biomes(Arc::new(BiomeColors::build(&defs, files)))]);
+    }
+    if packet.id == BlockEvent::ID {
+        // A chest's lid: its data is how many have it open.
+        let e: BlockEvent = packet.decode()?;
+        let open = e.data > 0;
+        let pos = [e.position.x, e.position.y, e.position.z];
+        return Ok(if e.r#type == BlockEventType::ChangeState { vec![NetEvent::Lid { pos, open }] } else { Vec::new() });
     }
     let mut out: Vec<NetEvent> = particles::spawns(packet).into_iter().map(NetEvent::Particles).collect();
     out.extend(audio::cue(bot, packet).map(NetEvent::Sound));

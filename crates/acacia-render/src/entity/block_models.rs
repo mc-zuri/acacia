@@ -9,7 +9,7 @@ use glam::{Mat4, Vec3, Vec4};
 
 use super::bake::{self, Mesh};
 use super::geometry::{self, Geometry};
-use crate::blocks::model::{BANNER_TEXTURE, BANNERS, BED, CHEST, DOUBLE_CHEST, DRAGON_HEAD, FRAME, FRAME_BORDER_TEXTURE, FRAME_TEXTURES, FRAME_TILTS, HANGING_SIGNS, MOB_HEAD, PIGLIN_HEAD, PLAYER_HEAD, SIGN, WALL_SIGN};
+use crate::blocks::model::{BANNER_TEXTURE, BANNERS, BED, CHEST, DOUBLE_CHEST, DRAGON_HEAD, FRAME, FRAME_BORDER_TEXTURE, FRAME_TEXTURES, FRAME_TILTS, HANGING_SIGNS, MOB_HEAD, PIGLIN_HEAD, PLAYER_HEAD, SHULKER_BOX, SIGN, WALL_SIGN};
 
 const BUILT_IN: &str = include_str!("block_models.json");
 /// Signs and banners are drawn at two thirds of their model.
@@ -28,9 +28,13 @@ pub(super) fn meshes(pack: &HashMap<String, Geometry>) -> Vec<(&'static str, Mes
     let floor = Mat4::from_translation(Vec3::new(0.0, -1.5, 0.0));
     let wall = Mat4::from_translation(Vec3::new(0.0, -1.25, 0.25));
     let mut out = Vec::new();
+    // A chest keeps its bones: its lid turns open ([`crate::block_models::BlockModels::set_lid`]).
+    for id in [CHEST, DOUBLE_CHEST] {
+        out.extend(built_in.get(id).map(|g| (id, bake::bake(g))));
+    }
+    // So does a shulker box, posed by its facing ([`crate::block_models::shulker_pose`]).
+    out.extend(pack.get("geometry.shulker.v1.8").or_else(|| pack.get("geometry.shulker")).map(|g| (SHULKER_BOX, bake::bake(g))));
     let mut add = |id, source: Option<&Geometry>, matrix| out.extend(source.map(|g| (id, bake::bake(g).fixed(matrix))));
-    add(CHEST, built_in.get(CHEST), Mat4::IDENTITY);
-    add(DOUBLE_CHEST, built_in.get(DOUBLE_CHEST), Mat4::IDENTITY);
     add(SIGN, built_in.get(SIGN), sign);
     add(WALL_SIGN, built_in.get(WALL_SIGN), sign);
     for id in HANGING_SIGNS {
@@ -71,7 +75,8 @@ pub(super) fn textures(root: &Path) -> Vec<String> {
     };
     let signs = stems("textures/entity").filter(|path| path.rsplit('/').next().is_some_and(|name| name.contains("sign")));
     let frames = FRAME_TEXTURES.into_iter().chain([FRAME_BORDER_TEXTURE, BANNER_TEXTURE]).map(str::to_owned);
-    stems("textures/entity/chest").chain(signs).chain(frames).collect()
+    let shulkers = stems("textures/entity/shulker").filter(|path| path.contains("/shulker_"));
+    stems("textures/entity/chest").chain(shulkers).chain(signs).chain(frames).collect()
 }
 
 #[cfg(test)]
@@ -94,5 +99,19 @@ mod tests {
         assert!(z.0 < -3.0 / 24.0 && z.0 > -4.0 / 24.0 && (z.1 - 1.0 / 24.0).abs() < 1e-3, "{z:?}");
         let (_, y, z) = bounds(BANNERS[1]);
         assert!(y.0 < -19.0 / 24.0 && (y.1 - 20.5 / 24.0).abs() < 0.005 && (z.1 - 11.5 / 24.0).abs() < 1e-3 && z.0 > 6.5 / 24.0 && z.0 < 8.0 / 24.0,"{y:?} {z:?}");
+    }
+
+    /// A chest's lid turns about its back edge: a quarter turn raises the front of its top to the back's height.
+    #[test]
+    fn a_chest_lid_opens_about_its_back_edge() {
+        let meshes = meshes(&HashMap::new());
+        for id in [CHEST, DOUBLE_CHEST] {
+            let mesh = &meshes.iter().find(|(name, _)| *name == id).unwrap().1;
+            let lid = mesh.bones.iter().position(|b| b == "lid").unwrap();
+            let mut pose = crate::entity::Pose::default();
+            pose.turn("lid", [-90.0, 0.0, 0.0]);
+            let front_top = mesh.skin(&pose)[lid].transform_point3(Vec3::new(0.0, 14.0 / 16.0, -7.0 / 16.0));
+            assert!((front_top - Vec3::new(0.0, 23.0 / 16.0, 12.0 / 16.0)).length() < 1e-4, "{id}: {front_top}");
+        }
     }
 }
