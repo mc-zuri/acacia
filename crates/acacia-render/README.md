@@ -222,7 +222,8 @@ gets an entity's layers from `EntityModels::appearance` (or `player`).
     most 4 transitions, so states entered by one-off events and `query.all_animations_finished`, blend
     times between states, and variables scripts accumulate are lost. `anim_time` is the entity's age
     unless `anim_time_update` gives it (walk cycles use the distance moved).
-  - Keyframes interpolate linearly (`pre`/`post` honoured, no catmull-rom). `relative_to` is ignored.
+  - Keyframes interpolate linearly, or along catmull-rom with `lerp_mode` (`pre`/`post` honoured).
+    `blend_weight` and `override_previous_animation` apply; `relative_to` is ignored.
     Molang that does not compile reads 0.
 - **Textures**: one GPU texture per distinct set of layer textures or skin, composed on first use.
   TGA alpha marks tinted or overlaid texels, so those load opaque unless the layer is tinted;
@@ -345,7 +346,8 @@ renderer draws those within the fog distance through the entity pass, lit like e
   `color` picks the bed texture (red without it). `pairx`/`pairz`/`pairlead` join two chests: the
   lead draws the double model between both blocks, the other half nothing. `Rotation` turns a floor
   head; that 0 faces north is assumed from Java.
-- A bed's head piece draws both halves. Lids never open.
+- A bed's head piece draws both halves. Chest and shulker box lids open and shut over 10 ticks on the
+  server's block event (`Renderer::set_lid`); chests and shulker boxes keep their bones for it.
 
 ### Banners (`banner.rs`)
 
@@ -673,7 +675,7 @@ way from the Bedrock one (docs/java-look.md).
 ## Not yet
 
 GPU occlusion culling (Hi-Z). Block
-models: bells, open lids, piglin heads, patterns on held banners and shields.
+models: bells, piglin heads, patterns on held banners and shields.
 Entities: animation
 state between frames (attacks, grazing, swimming), controller
 colours (creeper flash, collar dyes), the other overlay materials (guardian ghost, wither
