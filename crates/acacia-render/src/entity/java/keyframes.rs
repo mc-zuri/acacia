@@ -53,7 +53,7 @@ fn definition(name: &str) -> Option<&'static Definition> {
 }
 
 /// `Mth.catmullrom`.
-fn catmullrom(a: f32, p0: f32, p1: f32, p2: f32, p3: f32) -> f32 {
+pub(crate) fn catmullrom(a: f32, p0: f32, p1: f32, p2: f32, p3: f32) -> f32 {
     0.5 * (2.0 * p1 + (p2 - p0) * a + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * a * a + (3.0 * p1 - p0 - 3.0 * p2 + p3) * a * a * a)
 }
 

@@ -10,6 +10,7 @@ use glam::{Mat4, Vec3};
 use super::animation::{Animation, AnimationController, Key, State, Track};
 use super::bake::{self, Joint, MAX_BONES, Mesh};
 use super::controller::Definition;
+use super::java::keyframes::catmullrom;
 use super::molang::{Program, Scope, Value};
 use super::{EntityModels, ModelId};
 
@@ -151,7 +152,12 @@ impl Track {
                 let f = (time - a.time) / (b.time - a.time);
                 lerp.set(f);
                 let (from, to): ([f32; 3], [f32; 3]) = (eval(&a.post), eval(&b.pre));
-                from_fn(|i| from[i] + (to[i] - from[i]) * f)
+                if !(a.smooth || b.smooth) {
+                    return from_fn(|i| from[i] + (to[i] - from[i]) * f);
+                }
+                let before = next.checked_sub(2).map_or(from, |i| eval(&keys[i].post));
+                let after = keys.get(next + 1).map_or(to, |k| eval(&k.pre));
+                from_fn(|i| catmullrom(f, before[i], from[i], to[i], after[i]))
             }
             (Some(a), None) => eval(&a.post),
             (None, Some(b)) => eval(&b.pre),
@@ -200,6 +206,7 @@ impl<'a> Play<'a, '_> {
     }
 
     fn apply(&mut self, animation: &Animation, weight: f32) {
+        let weight = weight * animation.blend.as_ref().map_or(1.0, |p| self.scope.num(p));
         let life = (self.scope.query)("life_time").num();
         // So the default update, `anim_time + delta_time`, lands on the entity's age.
         self.time.set(life - (self.scope.query)("delta_time").num());
@@ -211,6 +218,10 @@ impl<'a> Play<'a, '_> {
         for (bone, tracks) in &animation.bones {
             let rest = self.rest.and_then(|m| Some(m.joints[m.bones.iter().position(|b| **b == **bone)?].rotation)).unwrap_or_default();
             let index = self.pose.index(bone);
+            if animation.overrides {
+                let pose = &mut self.pose.0[index];
+                (pose.rotation, pose.position, pose.scale) = ([0.0; 3], [0.0; 3], [1.0; 3]);
+            }
             if let Some(track) = &tracks.rotation {
                 let so_far = self.pose.0[index].rotation;
                 let value = track.at(time, from_fn(|i| rest[i] + so_far[i]), &mut self.scope, self.lerp);

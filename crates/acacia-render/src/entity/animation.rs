@@ -17,6 +17,10 @@ pub struct Animation {
     pub time: Option<Program>,
     pub length: Option<f32>,
     pub looped: bool,
+    /// `blend_weight`: how much of the animation plays.
+    pub blend: Option<Program>,
+    /// `override_previous_animation`: its bones start from the rest pose, not what played before.
+    pub overrides: bool,
     pub bones: Vec<(Arc<str>, Tracks)>,
 }
 
@@ -40,6 +44,8 @@ pub struct Key {
     /// The value arriving at this key, and the one leaving it.
     pub pre: [Program; 3],
     pub post: [Program; 3],
+    /// `lerp_mode` is `catmullrom`: the curve through the keys either side.
+    pub smooth: bool,
 }
 
 /// A state machine choosing animations; see [`super::pose`] for how its state is found.
@@ -72,7 +78,8 @@ fn track(loading: &Loading, v: &Value) -> Track {
     let Some(keys) = v.as_object() else { return Track::Fixed(triple(loading, v)) };
     let key = |(time, v): (&String, &Value)| {
         let side = |name: &str, other: &str| triple(loading, v.get(name).or_else(|| v.get(other)).unwrap_or(v));
-        Some(Key { time: time.parse().ok()?, pre: side("pre", "post"), post: side("post", "pre") })
+        let smooth = v.get("lerp_mode").and_then(Value::as_str) == Some("catmullrom");
+        Some(Key { time: time.parse().ok()?, pre: side("pre", "post"), post: side("post", "pre"), smooth })
     };
     let mut keys: Vec<Key> = keys.iter().filter_map(key).collect();
     keys.sort_by(|a, b| a.time.total_cmp(&b.time));
@@ -87,6 +94,8 @@ fn animation(loading: &Loading, v: &Value) -> Animation {
         time: v.get("anim_time_update").and_then(|update| program(loading, update)),
         length: v.get("animation_length").and_then(Value::as_f64).map(|l| l as f32),
         looped: v.get("loop").and_then(Value::as_bool).unwrap_or(false),
+        blend: v.get("blend_weight").and_then(|weight| program(loading, weight)),
+        overrides: v.get("override_previous_animation").and_then(Value::as_bool).unwrap_or(false),
         bones: bones.map(|(name, b)| (name.to_lowercase().into(), tracks(b))).collect(),
     }
 }
@@ -117,4 +126,22 @@ pub fn load(loading: &Loading, root: &Path) -> Library {
         out.controllers.extend(entries(&file, "animation_controllers").map(|(id, c)| (id, controller(loading, &c))));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_animation_reads_its_blend_weight_override_and_smooth_keys() {
+        let loading = Loading::new(Compiler::new());
+        let a = animation(&loading, &serde_json::json!({
+            "blend_weight": 0.5,
+            "override_previous_animation": true,
+            "bones": { "head": { "rotation": { "0.0": [0, 0, 0], "1.0": { "post": [10, 0, 0], "lerp_mode": "catmullrom" } } } }
+        }));
+        assert!(a.blend.is_some() && a.overrides);
+        let Some(Track::Keys(keys)) = &a.bones[0].1.rotation else { panic!("keys") };
+        assert_eq!(keys.iter().map(|k| k.smooth).collect::<Vec<_>>(), [false, true]);
+    }
 }
