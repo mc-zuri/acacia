@@ -21,6 +21,8 @@ pub struct Vehicle {
     pub kind: Option<String>,
     /// In the controlling seat (link type Rider) rather than a passenger seat.
     pub driver: bool,
+    /// Where the vehicle was when the ride began: a predicted vehicle starts from there.
+    pub mounted_at: Option<Vec3f>,
 }
 
 /// Where and how an entity spawned (wire position, degrees).
@@ -44,9 +46,10 @@ struct Spawned {
 #[derive(Debug, Default)]
 pub struct Riding {
     pub vehicle: Option<Vehicle>,
-    /// The own seat offset from the vehicle (`SetEntityData` RiderSeatPosition), while riding.
+    /// The own seat offset from the vehicle (`SetEntityData` RiderSeatPosition), kept across rides: the server
+    /// sends it only when it changes.
     pub seat_offset: Option<Vec3f>,
-    /// The own seat's metadata.
+    /// The own seat's metadata, kept across rides.
     seat: Metadata,
     spawned: HashMap<i64, Spawned>,
     /// Every linked rider's vehicle, by unique ids (the local player's included).
@@ -81,11 +84,9 @@ impl Riding {
         self.seat.seat_turn()
     }
 
-    /// Forgets the seat without waiting for the server, as the vanilla client does when it dismounts.
+    /// Forgets the vehicle without waiting for the server, as the vanilla client does when it dismounts.
     pub(crate) fn leave(&mut self) {
         self.vehicle = None;
-        self.seat_offset = None;
-        self.seat = Metadata::default();
     }
 
     pub fn apply(&mut self, packet: &RawPacket, me: &Me) -> Result<(), DecodeError> {
@@ -148,6 +149,7 @@ impl Riding {
             runtime_id: known.map(|s| s.runtime_id),
             kind: known.map(|s| s.kind.clone()),
             driver: link.r#type == LINK_RIDER,
+            mounted_at: None,
         });
     }
 }

@@ -9,6 +9,8 @@ mod input;
 mod keys;
 mod tick;
 
+use horse::steered;
+
 pub(crate) use exit::{Mount, STILL_SQ};
 
 use std::time::Duration;
