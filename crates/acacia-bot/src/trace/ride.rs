@@ -8,11 +8,10 @@ use acacia_physics::{Aabb, BlockPhysics, Traversal, Vec3, WorldView};
 use crate::movement::{Controls, Idle, EYE_HEIGHT};
 use crate::riding::input::{apply_seat, Seat};
 use crate::movement::VehicleCorrection;
-use crate::riding::keys::{keys, report_jump, report_keys, report_paddles};
+use crate::riding::keys::{keys, report_keys, report_paddles};
+use crate::riding::{HorseSim, HORSES};
 use acacia_physics::Rules;
 
-/// Horse-like vehicles the client steers (as `riding::horse`).
-const HORSES: &[&str] = &["minecraft:horse", "minecraft:donkey", "minecraft:mule"];
 /// Boats the client steers.
 const BOATS: &[&str] = &["minecraft:boat", "minecraft:chest_boat"];
 use crate::state::GameState;
@@ -47,7 +46,7 @@ pub(super) struct Rider {
     /// since the last input: a horse the player mounts starts its prediction where the client drew it.
     followed: std::collections::HashMap<u64, (Follower, Vec<(Vec3, bool, bool)>)>,
     /// The horse the player steers, as the client predicts it: (unique id, its state, its jump, the jump key held).
-    horse: Option<(i64, acacia_physics::PlayerState, acacia_physics::HorseJump, bool)>,
+    horse: Option<HorseSim>,
     /// The boat the player steers, as the client predicts it: (unique id, the boat).
     boat: Option<(i64, acacia_physics::ClientBoat)>,
 }
@@ -75,7 +74,12 @@ impl Rider {
             self.last_seat = Some(offset.clone());
         }
         let Some(mut seat) = Seat::of(state) else {
-            *self = Self { last_seat: self.last_seat.take(), left_boat: self.left_boat.take(), ..Self::default() };
+            *self = Self {
+                last_seat: self.last_seat.take(),
+                left_boat: self.left_boat.take(),
+                followed: std::mem::take(&mut self.followed),
+                ..Self::default()
+            };
             return None;
         };
         if self.left {
@@ -119,7 +123,7 @@ impl Rider {
         let offset = self.last_seat.clone().unwrap_or(Vec3f { x: 0.0, y: 0.0, z: 0.0 });
         let seated = |p: Vec3| [p[0] + offset.x, p[1] + offset.y - EYE_HEIGHT, p[2] + offset.z];
         let (pos, prev, sat) = match (&self.horse, &self.boat) {
-            (Some((_, st, ..)), _) => (st.pos, st.last_pos, seated(st.last_pos)),
+            (Some(horse), _) => (horse.st.pos, horse.st.last_pos, seated(horse.st.last_pos)),
             (_, Some((_, boat))) => (boat.pos, boat.pos_prev, seated(boat.pos_prev)),
             _ => {
                 let (_, pos, ..) = self.drawn?;
@@ -158,28 +162,25 @@ impl Rider {
             self.horse = None;
             return false;
         }
-        if self.horse.as_ref().is_none_or(|h| h.0 != vehicle.unique_id) {
-            let Some(&speed) = e.attributes.get("minecraft:movement") else { return false };
-            let strength = e.attributes.get("minecraft:horse.jump_strength").copied().unwrap_or_default();
+        if self.horse.as_ref().is_none_or(|h| h.unique_id != vehicle.unique_id) {
             let drawn = vehicle.runtime_id.and_then(|id| self.followed.get(&id)).map(|(f, _)| f.pos);
-            let mut st = acacia_physics::horse(drawn.unwrap_or([e.position.x, e.position.y, e.position.z]), e.yaw, speed);
-            st.rules = rules;
-            self.horse = Some((vehicle.unique_id, st, acacia_physics::HorseJump::new(strength), false));
+            let feet = drawn.unwrap_or([e.position.x, e.position.y, e.position.z]);
+            let Some(horse) = HorseSim::of(vehicle.unique_id, e, feet, rules) else { return false };
+            self.horse = Some(horse);
         }
-        let Some((_, st, jump, held)) = self.horse.as_mut() else { return false };
+        let Some(horse) = self.horse.as_mut() else { return false };
         if let Some(c) = correction {
-            st.apply_correction(c.feet, c.delta, c.on_ground);
-            [st.pitch, st.yaw] = c.pitch_yaw;
+            horse.correct(&c, world);
         }
         let keys = keys(c);
         let rider = acacia_physics::RiderInput { move_vector: keys, yaw: c.yaw, pitch: c.pitch, jump: c.jump };
-        let out = acacia_physics::horse_tick(st, jump, &rider, world);
-        report_jump(input, c.jump, std::mem::replace(held, c.jump));
+        let out = horse.tick(input.tick, rider, world);
+        horse.report_jump(input, c.jump);
         let [x, y, z] = out.position;
         input.position = Vec3f { x, y, z };
         let [dx, dy, dz] = out.delta;
         input.delta = Vec3f { x: dx, y: dy, z: dz };
-        input.vehicle_rotation = Some(acacia_client::proto::types::Vec2f { x: st.pitch, z: st.yaw });
+        input.vehicle_rotation = Some(acacia_client::proto::types::Vec2f { x: horse.st.pitch, z: horse.st.yaw });
         report_keys(input, keys);
         true
     }
