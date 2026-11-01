@@ -127,7 +127,8 @@ pub(crate) fn auto_step(original: &Aabb, velocity: Vec3, boxes: &[Aabb], one_way
     bb = bb.translate(x);
     let z = clip_all(&relevant, &bb, [0.0, 0.0, velocity[2]], one_way, None);
     bb = bb.translate(z);
-    let down = clip_all(&relevant, &bb, [-up[0], -up[1], -up[2]], one_way, None);
+    // Down by what is left of the requested fall, not just the raise, so a falling step lands.
+    let down = clip_all(&relevant, &bb, [0.0, velocity[1] - up[1], 0.0], one_way, None);
     bb = bb.translate(down);
     AutoStep { bb, velocity: add(add(add(up, x), z), down) }
 }

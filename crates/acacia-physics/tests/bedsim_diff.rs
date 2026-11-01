@@ -126,6 +126,7 @@ const DELIBERATE: &[(&str, usize)] = &[
     ("honey_walk", 2),
     ("powder_snow", 7),
     ("levitation", 0),
+    ("bed_bounce", 11),
 ];
 
 #[test]

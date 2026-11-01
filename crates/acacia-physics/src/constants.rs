@@ -15,6 +15,11 @@ pub const SLIME_MIN_BOUNCE_SPEED: f32 = 0.08000012;
 pub const BED_BOUNCE_MULTIPLIER: f32 = -0.75;
 pub const CLIMB_SPEED: f32 = 0.2;
 pub const MAX_CONSUMING_IMPULSE: f32 = 0.1225;
+/// The food level at or under which a player that cannot fly does not sprint.
+pub const SPRINT_MAX_FOOD: f32 = 6.0;
+/// Levitation on a glider, after its move: `vy * 0.8 + 0.01 * level`.
+pub const GLIDE_LEVITATION_DAMP: f32 = 0.8;
+pub const GLIDE_LEVITATION_PER_LEVEL: f32 = 0.01;
 pub const MAX_SNEAK_IMPULSE: f32 = 0.3;
 /// The forward input a sprint start needs and the input length keeping one needs (BDS, 1/sqrt 2).
 pub const SPRINT_MIN_IMPULSE: f32 = std::f32::consts::FRAC_1_SQRT_2;
@@ -24,7 +29,7 @@ pub const DEFAULT_SWIM_SPEED_MULTIPLIER: f32 = 1.0;
 pub(crate) const GLIDE_FALL_DISTANCE_VELOCITY_THRESHOLD: f32 = -0.5;
 /// Air acceleration picked by the sprint flag alone; it never scales with the movement attribute.
 pub const WALK_AIR_SPEED: f32 = 0.02;
-pub const SPRINT_AIR_SPEED: f32 = 0.026;
+pub const SPRINT_AIR_SPEED: f32 = 0.025_999_999;
 pub const WATER_DRAG: f32 = 0.8;
 pub const DEFAULT_MOVEMENT_SPEED: f32 = 0.1;
 pub const SPRINT_SPEED_MULTIPLIER: f32 = 1.3;

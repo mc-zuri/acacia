@@ -7,7 +7,7 @@ use crate::math::{BlockPos, block_pos, sub};
 use crate::motion::*;
 use crate::sim::Sim;
 use crate::state::PlayerState;
-use crate::world::{LiquidKind, Traversal, WorldView};
+use crate::world::{BlockPhysics, LiquidKind, Traversal, WorldView};
 
 impl<W: WorldView + ?Sized> Sim<'_, W> {
     /// The vertical traversal the player is in: the feet's block, else scaffolding underfoot or overlapped by the
@@ -25,14 +25,6 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
 
     /// Runs one tick of travel; false when part of the needed world is unknown.
     pub(crate) fn simulate_movement(&self, st: &mut PlayerState) -> bool {
-        let mut vel = st.vel;
-        for v in &mut vel {
-            if v.abs() < 1e-8 {
-                *v = 0.0;
-            }
-        }
-        st.set_vel(vel);
-
         let was_swim_pose = st.swim_pose();
         let grace = DEFAULT_SWIM_WATER_GRACE_TICKS;
         st.swim_water_grace_ticks = st.swim_water_grace_ticks.min(grace);
@@ -106,9 +98,8 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
             speed = ((st.movement_speed * ratio) * ratio) * ratio;
         }
         block_friction *= idle_friction.unwrap_or(1.0);
-        if st.gliding && st.effects.levitation.is_some() && !self.stop_gliding(st) {
-            return false;
-        }
+        // Knockback replaces the velocity whatever the travel, a glide's too.
+        attempt_knockback(st);
         if st.gliding {
             if st.equipment.elytra && !st.on_ground {
                 return self.glide(st);
@@ -118,14 +109,14 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
             }
         }
 
-        attempt_knockback(st);
         move_relative(st, speed);
         let traversal = self.traversal(st);
-        // Scaffolding's climb replaces the jump outright, sprint boost included (BDS fuzz).
-        if traversal != Traversal::Scaffolding {
+        let inside = self.w.block(block_pos(st.pos));
+        // Scaffolding's climb replaces the jump outright, sprint boost included (BDS fuzz); so does a ladder's or
+        // vine's held jump.
+        if traversal != Traversal::Scaffolding && !(inside.climbable && st.effective_jumping) {
             self.attempt_jump(st);
         }
-        let inside = self.w.block(block_pos(st.pos));
         let scaffold_descend = apply_ascendable_movement(st, traversal);
 
         let near_climbable = inside.climbable;
@@ -189,7 +180,9 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
 
         let mut v = st.vel;
         if !scaffold_descend {
-            if let Some(amp) = st.effects.levitation {
+            if let Some(bounce) = st.bed_bounce {
+                v[1] = bed_bounce_gravity(st.gravity, bounce, v[1]) * NORMAL_GRAVITY_MULTIPLIER;
+            } else if let Some(amp) = st.effects.levitation {
                 let lev = LEVITATION_GRAVITY_MULTIPLIER * (amp + 1) as f32;
                 // The 0.98 applies here too (BDS, as Java; a steady climb is 0.04537, not bedsim's 0.05).
                 v[1] = (v[1] + (lev - v[1]) * 0.2) * NORMAL_GRAVITY_MULTIPLIER;
@@ -198,8 +191,8 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
                 v[1] *= NORMAL_GRAVITY_MULTIPLIER;
             }
         }
-        v[0] *= block_friction;
-        v[2] *= block_friction;
+        v[0] = apply_friction(v[0], block_friction);
+        v[2] = apply_friction(v[2], block_friction);
         // A wall climb sets the speed after the move and gravity, from this tick's collision (vanilla client).
         if self.w.block(block_pos(st.pos)).climbable && (st.collide_x || st.collide_z) {
             v[1] = CLIMB_SPEED;
@@ -222,6 +215,7 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
             return false;
         }
         let old_y = st.pos[1];
+        let old_vel = st.vel;
         if !self.try_collisions(st) {
             return false;
         }
@@ -229,6 +223,15 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
         st.mov = st.vel;
         if stuck {
             st.set_vel([0.0; 3]);
+        }
+        // A glide's move settles as a walk's does: a blocked axis stops, a landing bounces or stops.
+        let under = st.supporting_block.map_or(BlockPhysics::AIR, |sp| self.w.block(sp));
+        set_post_collision_motion(st, if stuck { [0.0; 3] } else { old_vel }, false, &under, st.gravity);
+        // Levitation does not end a glide: it damps the vertical speed after the move.
+        if let Some(amp) = st.effects.levitation {
+            let mut v = st.vel;
+            v[1] = v[1] * GLIDE_LEVITATION_DAMP + GLIDE_LEVITATION_PER_LEVEL * (amp + 1) as f32;
+            st.set_vel(v);
         }
         self.apply_inside_block_effects(st);
         self.apply_honey_wall_slide(st);

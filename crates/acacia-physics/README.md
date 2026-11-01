@@ -67,6 +67,8 @@ mismatches there; `tests/bedsim_diff.rs` lists the bedsim scenarios that diverge
 - Walk acceleration (`motion::move_relative`) rotates the impulse with libm `sinf`/`cosf` (glibc's, `sinf.rs`)
   instead of bedsim's chewxy/math32 `Sin`/`Cos`, and in BDS's order: impulse times speed factor first, then
   `x*cos - z*sin`, `x*sin + z*cos` (docs/DESIGN.md "Off-axis ulp corrections").
+- No velocity is zeroed for being under 1e-8 at the start of a tick, and an axis the move's sweep left alone keeps
+  the velocity asked: a stopped axis keeps its -0.
 - Corrections (`correction.rs`): BDS keeps its box and never rebuilds it from the position, so after a
   correction of an ulp or so the corrected centre does not say where its faces are, and rebuilding ours from it
   starts a run of ±1-ulp corrections. `PlayerState::apply_small_correction` keeps the faces that, moved by our
@@ -113,7 +115,8 @@ mismatches there; `tests/bedsim_diff.rs` lists the bedsim scenarios that diverge
   touches it; its reported centre is rounded), and an axis it does not move on keeps its position.
 - Sneak edge avoidance applies on the ground in liquid too.
 - A crawl ends on any tick standing (else sneaking) fits, not only when a swim or glide ends, and its
-  slowdown starts the tick after it begins.
+  slowdown starts the tick after it begins. With the sneak key up the pose is always the tallest that fits:
+  a head blocked under 1.8 sneaks and under 1.5 crawls.
 - Ending a swim blocks jumping for 10 ticks, whether or not jump is held meanwhile.
 - Liquid contact during a tick uses the box from before that tick's pose change (a swim ending at a
   ledge still gets water physics on that tick).
@@ -133,6 +136,8 @@ mismatches there; `tests/bedsim_diff.rs` lists the bedsim scenarios that diverge
 - Slime bounces with the speed at impact, `sqrt(v² + 2·g·fallen)` over the distance fallen that tick, also
   under liquid (where g is the liquid's gravity, 0.005 in water), but only from a downward speed of 0.08000012
   (BDS `ComputeBlockRestitutionSystem`): not a step down at the standing 0.0784, nor a slow sink in water.
+- A bed bounces 0.75 of the speed the tick started with, also only from 0.08000012, and on land the landing
+  tick's gravity is corrected for the part of the fall spent reaching the bed.
 - Water contact counts any liquid cell the shrunk box overlaps, however shallow, and so does the
   ledge-exit probe (but only by more than 1e-5: a box flush against the cell does not count).
 - `apply_current` adds liquid currents while BDS holds a teleported player.
