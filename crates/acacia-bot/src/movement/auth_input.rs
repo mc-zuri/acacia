@@ -13,6 +13,8 @@ use super::EYE_HEIGHT;
 pub(super) struct Edges {
     pub sprint: (bool, bool),
     pub sneak: (bool, bool),
+    /// The sneak key's own press and release.
+    pub sneak_key: (bool, bool),
     pub jump: (bool, bool),
     pub swim: (bool, bool),
     pub glide: (bool, bool),
@@ -38,7 +40,13 @@ pub(super) fn wire_rotation(yaw: f32, pitch: f32) -> (f32, f32) {
 }
 
 /// `loaded`: past the loading screen, after which vanilla reports PlayMode Screen instead of Normal.
-pub(super) fn build(input: &Input, out: &TickOutput, e: &Edges, tick: u64, loaded: bool) -> PlayerAuthInput {
+/// Puts input flags in the vanilla client's order, ascending by id.
+pub(crate) fn sort_flags(flags: &mut [F]) {
+    flags.sort_by_key(|f| f.to_raw());
+}
+
+/// `mode`: the input scheme reported; the diagonal flags are the touch D-pad's.
+pub(super) fn build(input: &Input, out: &TickOutput, e: &Edges, tick: u64, loaded: bool, mode: PlayerAuthInputInputMode) -> PlayerAuthInput {
     let (yaw, pitch) = wire_rotation(input.yaw, input.pitch);
     let [strafe, forward] = input.move_vector;
 
@@ -52,10 +60,11 @@ pub(super) fn build(input: &Input, out: &TickOutput, e: &Edges, tick: u64, loade
     set(forward < 0.0, F::Down);
     set(strafe > 0.0, F::Left);
     set(strafe < 0.0, F::Right);
-    set(forward > 0.0 && strafe > 0.0, F::UpLeft);
-    set(forward > 0.0 && strafe < 0.0, F::UpRight);
-    set(forward < 0.0 && strafe > 0.0, F::DownLeft);
-    set(forward < 0.0 && strafe < 0.0, F::DownRight);
+    let touch = mode == PlayerAuthInputInputMode::Touch;
+    set(touch && forward > 0.0 && strafe > 0.0, F::UpLeft);
+    set(touch && forward > 0.0 && strafe < 0.0, F::UpRight);
+    set(touch && forward < 0.0 && strafe > 0.0, F::DownLeft);
+    set(touch && forward < 0.0 && strafe < 0.0, F::DownRight);
     set(input.jump, F::Jumping);
     set(input.jump, F::JumpDown);
     set(input.jump, F::JumpCurrentRaw);
@@ -63,18 +72,22 @@ pub(super) fn build(input: &Input, out: &TickOutput, e: &Edges, tick: u64, loade
     set(e.jump.0, F::JumpPressedRaw);
     set(e.jump.1, F::JumpReleasedRaw);
     set(out.jumped, F::StartJumping);
-    set(e.sneaking, F::Sneaking);
+    // Mouse input reports the sneak key and its raw edges, sneaking or not; touch input reports the sneak.
+    let keyboard = mode == PlayerAuthInputInputMode::Mouse;
+    let raw = if keyboard { e.sneak_key } else { e.sneak };
+    set(if keyboard { input.sneak } else { e.sneaking }, F::Sneaking);
     set(input.sneak, F::SneakDown);
     set(input.sneak, F::SneakCurrentRaw);
     set(input.want_down, F::WantDown);
     set(e.sneak.0, F::StartSneaking);
-    set(e.sneak.0, F::SneakPressedRaw);
+    set(raw.0, F::SneakPressedRaw);
     set(e.sneak.1, F::StopSneaking);
-    set(e.sneak.1, F::SneakReleasedRaw);
+    set(raw.1, F::SneakReleasedRaw);
     // Mouse clients send the held key here; for a Touch player BDS reads it as the sprint state itself (it ends the
     // sprint when it drops and starts one, even sneaking, when it appears). The swim trigger needs it on a swim
     // start sent with a same-tick StopSprinting.
-    set(e.sprinting || e.swim.0, F::Sprinting);
+    let sprinting_flag = if mode == PlayerAuthInputInputMode::Mouse { e.sprint_key } else { e.sprinting || e.swim.0 };
+    set(sprinting_flag, F::Sprinting);
     set(e.sprint_key, F::SprintDown);
     set(e.sprint.0, F::StartSprinting);
     set(e.sprint.1, F::StopSprinting);
@@ -90,6 +103,7 @@ pub(super) fn build(input: &Input, out: &TickOutput, e: &Edges, tick: u64, loade
     set(out.teleported, F::HandledTeleport);
     // Vanilla sets this on every tick (docs/research/vanilla-input-gaps.md).
     flags.push(F::BlockBreakingDelayEnabled);
+    sort_flags(&mut flags);
 
     let (ys, yc) = yaw.to_radians().sin_cos();
     let (ps, pc) = pitch.to_radians().sin_cos();
@@ -101,7 +115,7 @@ pub(super) fn build(input: &Input, out: &TickOutput, e: &Edges, tick: u64, loade
         move_vector: Vec2f { x: out.move_vector[0], z: out.move_vector[1] },
         head_yaw: yaw,
         input_data: flags,
-        input_mode: PlayerAuthInputInputMode::Touch,
+        input_mode: mode,
         play_mode: if loaded { PlayerAuthInputPlayMode::Screen } else { PlayerAuthInputPlayMode::Normal },
         interaction_model: PlayerAuthInputInteractionModel::Touch,
         interact_rotation: Vec2f { x: pitch, z: yaw },

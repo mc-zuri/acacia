@@ -17,6 +17,7 @@ mod rotation_noise;
 mod tests;
 
 pub use controls::Controls;
+pub(crate) use auth_input::sort_flags;
 pub(crate) use controls::{attach_actions, VehicleCorrection};
 pub use fork::Rollout;
 pub use idle::Idle;
@@ -58,6 +59,8 @@ pub struct Movement {
     physics: Option<PlayerState>,
     tick: u64,
     prev_jump: bool,
+    /// The sneak key last tick, for its raw edges.
+    prev_sneak_key: bool,
     /// A teleport superseded by its correction still needs `HandledTeleport` sent.
     ack_teleport: bool,
     /// The queued teleport is a BDS one, which applies liquid currents on its hold tick.
@@ -101,6 +104,7 @@ impl Movement {
             physics: None,
             tick: 0,
             prev_jump: false,
+            prev_sneak_key: false,
             ack_teleport: false,
             current_on_landing: false,
             recorded_want_down: None,
@@ -219,6 +223,7 @@ impl Movement {
                 !st.sprinting && was_sprinting || st.sprint_start_cancelled,
             ),
             sneak: (st.sneaking && !was_sneaking, !st.sneaking && was_sneaking),
+            sneak_key: (input.sneak && !self.prev_sneak_key, !input.sneak && self.prev_sneak_key),
             jump: (jump && !self.prev_jump, !jump && self.prev_jump),
             swim: (st.swimming && !was_swimming, !st.swimming && was_swimming),
             glide: (st.gliding && !was_gliding, !st.gliding && was_gliding),
@@ -228,12 +233,13 @@ impl Movement {
             sprint_key: c.sprint,
         };
         self.prev_jump = jump;
+        self.prev_sneak_key = input.sneak;
         self.tick += 1;
         self.history.record(self.tick, input, knockback, st, solids);
         // Movement starts only after the bot has left the loading screen (bot.rs).
-        let mut packet = auth_input::build(&input, &out, &edges, self.tick, true);
+        let mode = if self.mouse_input { PlayerAuthInputInputMode::Mouse } else { PlayerAuthInputInputMode::Touch };
+        let mut packet = auth_input::build(&input, &out, &edges, self.tick, true, mode);
         if self.mouse_input {
-            packet.input_mode = PlayerAuthInputInputMode::Mouse;
             packet.interaction_model = PlayerAuthInputInteractionModel::Crosshair;
         }
         tracing::trace!(tick = self.tick, forward = c.forward, sprint = c.sprint, sprinting = st.sprinting, swimming = st.swimming, speed = st.movement_speed, freeze = st.freeze, yaw = c.yaw, pitch = c.pitch,

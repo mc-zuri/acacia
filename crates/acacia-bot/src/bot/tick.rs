@@ -43,13 +43,14 @@ impl Bot {
     }
 
     /// Adds the one-tick flags actions queued (gliding, item use) to this tick's input, skipping any it
-    /// already carries: BDS drops the player for a `PlayerAuthInput` listing a flag twice.
+    /// already carries: BDS drops the player for a `PlayerAuthInput` listing a flag twice. Then sorts the flags.
     pub(crate) fn add_queued_flags(&mut self, input: &mut PlayerAuthInput) {
         for flag in self.queued_flags.drain(..) {
             if !input.input_data.contains(&flag) {
                 input.input_data.push(flag);
             }
         }
+        crate::movement::sort_flags(&mut input.input_data);
     }
 
     fn idle_tick(&mut self) {

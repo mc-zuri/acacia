@@ -1,7 +1,8 @@
 //! The server packets that steer the simulation: teleports, corrections, knockback, effects, attributes.
 
 use acacia_client::proto::packets::{
-    ChangeDimension, CorrectPlayerMovePrediction, CorrectPlayerMovePredictionPredictionType, MobEffect, MobEffectEventId, MovePlayer, MovementEffect, Respawn,
+    ChangeDimension, CorrectPlayerMovePrediction, CorrectPlayerMovePredictionPredictionType, MobEffect, MobEffectEventId, MovePlayer, MovePlayerMode,
+    MovementEffect, Respawn,
     SetEntityMotion, UpdateAttributes,
 };
 use acacia_client::proto::types::MovementEffectType;
@@ -17,6 +18,7 @@ use crate::state::Me;
 const RESPAWN_READY: u8 = 1;
 /// `MobEffect` ids of the effects that change movement (Speed and Slowness come through the movement attribute).
 const EFFECT_JUMP_BOOST: i32 = 8;
+const EFFECT_BLINDNESS: i32 = 15;
 const EFFECT_LEVITATION: i32 = 24;
 const EFFECT_SLOW_FALLING: i32 = 27;
 const EFFECT_WEAVING: i32 = 33;
@@ -42,6 +44,7 @@ impl Movement {
             EFFECT_LEVITATION => self.effects.levitation = level,
             EFFECT_SLOW_FALLING => self.effects.slow_falling = level.is_some(),
             EFFECT_WEAVING => self.effects.weaving = level.is_some(),
+            EFFECT_BLINDNESS => self.effects.blindness = level.is_some(),
             _ => return,
         }
         tracing::debug!(our_tick = self.tick, server_tick = p.tick, effects = ?self.effects, "movement effects");
@@ -64,14 +67,26 @@ impl Movement {
             return Ok(());
         }
         let Some(st) = &mut self.physics else {
-            // A teleport before movement starts still needs HandledTeleport, or BDS drops our inputs.
-            self.ack_teleport |= packet.id == MovePlayer::ID && u64::from(packet.decode::<MovePlayer>()?.runtime_id) == me.runtime_entity_id;
+            // A teleport before movement starts still needs HandledTeleport, or BDS drops our inputs; the client
+            // acknowledges no other mode.
+            if packet.id == MovePlayer::ID {
+                let m: MovePlayer = packet.decode()?;
+                self.ack_teleport |= u64::from(m.runtime_id) == me.runtime_entity_id && m.mode == MovePlayerMode::Teleport;
+            }
             return Ok(());
         };
         match packet.id {
             MovePlayer::ID => {
                 let m: MovePlayer = packet.decode()?;
-                if u64::from(m.runtime_id) == me.runtime_entity_id {
+                let mine = u64::from(m.runtime_id) == me.runtime_entity_id;
+                if mine && m.mode == MovePlayerMode::Rotation {
+                    (self.controls.yaw, self.controls.pitch) = (m.yaw, m.pitch);
+                } else if mine && m.mode != MovePlayerMode::Teleport {
+                    // A normal or reset move places the player without a teleport: no HandledTeleport, velocity kept.
+                    let vel = st.vel;
+                    st.apply_correction(feet(&m.position), vel, m.on_ground);
+                    (self.controls.yaw, self.controls.pitch) = (m.yaw, m.pitch);
+                } else if mine {
                     tracing::debug!(our_tick = self.tick, server_tick = m.tick, mode = ?m.mode, pos = ?feet(&m.position), "teleport");
                     let feet = feet(&m.position);
                     // BDS holds the player at the target through tick T+1 and simulates on from T+2
@@ -137,7 +152,9 @@ impl Movement {
                     // boost (multiplying) and freezing (adding), which the simulation applies itself.
                     for a in p.attributes.iter().filter(|a| a.name == "minecraft:movement") {
                         let amount = |name: &str| a.modifiers.iter().find(|m| m.name == name).map_or(0.0, |m| m.amount);
-                        let value = a.current /(1.0 + amount("Sprinting speed boost")) - amount("Freeze effect");
+                        // Soul Speed's boost is an addition under the sprint boost's name: it stays in the value.
+                        let boost = a.modifiers.iter().find(|m| m.name == "Sprinting speed boost" && m.operation != 0).map_or(0.0, |m| m.amount);
+                        let value = a.current / (1.0 + boost) - amount("Freeze effect");
                         let freeze = amount("Freeze effect") / FREEZE_SPEED_MODIFIER;
                         tracing::debug!(our_tick = self.tick, server_tick = p.tick, value, freeze, "movement attribute");
                         st.set_movement_attribute(value);

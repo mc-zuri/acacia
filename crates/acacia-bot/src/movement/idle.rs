@@ -5,7 +5,7 @@
 //! ([`Idle::look_at`]) until the server moves it. Vanilla sends an input every tick even
 //! when still; walking needs `BotConfig::physics`.
 
-use acacia_client::proto::packets::PlayerAuthInput;
+use acacia_client::proto::packets::{PlayerAuthInput, PlayerAuthInputInputMode};
 use acacia_physics::{Input, Outcome, TickOutput, Vec3};
 
 use super::auth_input::{self, Edges};
@@ -104,6 +104,7 @@ impl Idle {
         let edges = Edges {
             sprint: (false, false),
             sneak: (false, false),
+            sneak_key: (false, false),
             jump: (false, false),
             swim: (false, false),
             glide: (false, false),
@@ -112,7 +113,7 @@ impl Idle {
             sprinting: false,
             sprint_key: false,
         };
-        Some(auth_input::build(&input, &out, &edges, self.tick, loaded))
+        Some(auth_input::build(&input, &out, &edges, self.tick, loaded, PlayerAuthInputInputMode::Touch))
     }
 }
 

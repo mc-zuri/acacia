@@ -76,3 +76,237 @@ fn a_dimension_change_stops_the_simulation_until_it_starts_again_standing() {
     let (y, fall) = (input.position.y - EYE_HEIGHT, input.delta.y);
     assert!((y - 69.9216).abs() < 1e-4 && (fall + 0.155232).abs() < 1e-6, "feet {y}, delta {fall}");
 }
+
+fn sprints_after(setup: impl FnOnce(&mut Movement)) -> bool {
+    use acacia_physics::test_world::{TestBlock, TestWorld};
+    let mut world = TestWorld::new();
+    world.fill(Some(TestBlock::Stone), [-5, 63, -5], [5, 63, 100]);
+    let mut m = Movement::new();
+    m.start([0.5, 64.0, 0.5], 0.0, 0.0);
+    setup(&mut m);
+    m.controls = Controls { forward: 1.0, sprint: true, ..Controls::default() };
+    for _ in 0..3 {
+        m.tick(&world);
+    }
+    m.sprinting()
+}
+
+/// The hunger attribute reaches the simulation, which does not sprint at 6 or less.
+#[test]
+fn a_hungry_player_does_not_sprint() {
+    let hungry = |food| move |m: &mut Movement| {
+        let player = crate::state::PlayerState { hunger: food, ..crate::state::PlayerState::default() };
+        m.set_abilities(&player);
+    };
+    assert!(sprints_after(hungry(7.0)));
+    assert!(!sprints_after(hungry(6.0)));
+}
+
+/// A blindness effect on us reaches the simulation and blocks a sprint start.
+#[test]
+fn a_blind_player_does_not_start_sprinting() {
+    use acacia_client::proto::packets::{MobEffect, MobEffectEventId};
+    let blind = |m: &mut Movement| {
+        let effect = MobEffect {
+            runtime_entity_id: ME.runtime_entity_id,
+            event_id: MobEffectEventId::Add,
+            effect_id: 15,
+            amplifier: 0,
+            particles: true,
+            duration: 200,
+            tick: 0,
+            ambient: false,
+        };
+        m.apply(&raw(&effect), &ME).unwrap();
+    };
+    assert!(sprints_after(|_| {}));
+    assert!(!sprints_after(blind));
+}
+
+/// Input flags go out ascending by id, as the vanilla client sends them.
+#[test]
+fn input_flags_go_out_in_the_clients_order() {
+    use acacia_physics::test_world::{TestBlock, TestWorld};
+    let mut world = TestWorld::new();
+    world.fill(Some(TestBlock::Stone), [-5, 63, -5], [5, 63, 100]);
+    let mut m = Movement::new();
+    m.start([0.5, 64.0, 0.5], 0.0, 0.0);
+    m.controls = Controls { forward: 1.0, sprint: true, jump: true, ..Controls::default() };
+    for _ in 0..4 {
+        let input = m.tick(&world).unwrap();
+        let ids: Vec<i64> = input.input_data.iter().map(|f| f.to_raw()).collect();
+        assert!(ids.len() > 2 && ids.is_sorted(), "{ids:?}");
+    }
+}
+
+fn move_player(mode: acacia_client::proto::packets::MovePlayerMode, z: f32) -> RawPacket {
+    use acacia_client::proto::packets::{MovePlayer, MovePlayerMode, MovePlayerTeleport, MovePlayerTeleportCause};
+    let teleport = (mode == MovePlayerMode::Teleport).then(|| MovePlayerTeleport { cause: MovePlayerTeleportCause::UnknownValue, source_entity_type: acacia_client::proto::types::LegacyEntityType::from_raw(0) });
+    raw(&MovePlayer {
+        runtime_id: ME.runtime_entity_id as u32,
+        position: Vec3f { x: 0.5, y: 64.0 + EYE_HEIGHT, z },
+        pitch: 10.0,
+        yaw: 90.0,
+        head_yaw: 90.0,
+        mode,
+        on_ground: true,
+        ridden_runtime_id: 0,
+        teleport,
+        tick: 0,
+    })
+}
+
+/// Only a teleport-mode MovePlayer is acknowledged (HandledTeleport).
+#[test]
+fn only_a_teleport_move_is_acknowledged() {
+    use acacia_client::proto::packets::MovePlayerMode;
+    use acacia_client::proto::types::InputData;
+    use acacia_physics::test_world::{TestBlock, TestWorld};
+    let mut world = TestWorld::new();
+    world.fill(Some(TestBlock::Stone), [-5, 63, -5], [5, 63, 20]);
+    for (mode, acked) in [(MovePlayerMode::Teleport, true), (MovePlayerMode::Reset, false), (MovePlayerMode::Normal, false)] {
+        // Before movement starts (a dimension loading) and while it runs.
+        let mut m = Movement::new();
+        m.apply(&move_player(mode, 5.5), &ME).unwrap();
+        m.start([0.5, 64.0, 5.5], 0.0, 0.0);
+        let first = m.tick(&world).unwrap();
+        assert_eq!(first.input_data.contains(&InputData::HandledTeleport), acked, "{mode:?} before the start");
+        m.apply(&move_player(mode, 9.5), &ME).unwrap();
+        let next = m.tick(&world).unwrap();
+        assert_eq!(next.input_data.contains(&InputData::HandledTeleport), acked, "{mode:?} while moving");
+        assert_eq!(next.position.z, 9.5, "{mode:?} places the player");
+    }
+}
+
+/// A rotation-mode MovePlayer turns the player and leaves it where it is.
+#[test]
+fn a_rotation_move_only_turns() {
+    use acacia_client::proto::packets::MovePlayerMode;
+    use acacia_physics::test_world::{TestBlock, TestWorld};
+    let mut world = TestWorld::new();
+    world.fill(Some(TestBlock::Stone), [-5, 63, -5], [5, 63, 20]);
+    let mut m = Movement::new();
+    m.start([0.5, 64.0, 0.5], 0.0, 0.0);
+    m.tick(&world);
+    m.apply(&move_player(MovePlayerMode::Rotation, 9.5), &ME).unwrap();
+    let input = m.tick(&world).unwrap();
+    assert_eq!((input.position.z, input.yaw, input.pitch), (0.5, 90.0, 10.0));
+}
+
+fn gliding_movement() -> Movement {
+    let mut m = Movement::new();
+    m.start([0.5, 100.0, 0.5], 0.0, 0.0);
+    m.physics.as_mut().unwrap().gliding = true;
+    m
+}
+
+/// A firework used while gliding boosts 10 ticks until the server says, and does not cut short a longer boost.
+#[test]
+fn a_predicted_glide_boost_is_ten_ticks_and_never_shortens_one() {
+    let mut m = gliding_movement();
+    m.predict_glide_boost();
+    assert_eq!(m.physics.as_ref().unwrap().glide_boost_ticks, 10);
+    m.physics.as_mut().unwrap().glide_boost_ticks = 25;
+    m.predict_glide_boost();
+    assert_eq!(m.physics.as_ref().unwrap().glide_boost_ticks, 25);
+}
+
+/// The server's glide boost lasts half its duration, rounded up.
+#[test]
+fn a_server_glide_boost_lasts_half_its_duration_rounded_up() {
+    use acacia_client::proto::packets::MovementEffect;
+    use acacia_client::proto::types::MovementEffectType;
+    for (duration, ticks) in [(44, 22), (45, 23)] {
+        let mut m = gliding_movement();
+        let effect = MovementEffect { runtime_id: ME.runtime_entity_id, effect_type: MovementEffectType::GLIDEBOOST, effect_duration: duration, tick: 0 };
+        m.apply(&raw(&effect), &ME).unwrap();
+        assert_eq!(m.physics.as_ref().unwrap().glide_boost_ticks, ticks, "duration {duration}");
+    }
+}
+
+/// The diagonal flags are the touch D-pad's: mouse input walking W+A sends Up and Left alone.
+#[test]
+fn only_touch_input_reports_the_diagonal_flags() {
+    use acacia_client::proto::types::InputData as F;
+    let world = acacia_physics::test_world::TestWorld::new();
+    for (mode, diagonal) in [(PlayerAuthInputInputMode::Mouse, false), (PlayerAuthInputInputMode::Touch, true)] {
+        let mut m = Movement::new();
+        m.mouse_input = mode == PlayerAuthInputInputMode::Mouse;
+        m.start([0.5, -60.0, 0.5], 0.0, 0.0);
+        m.controls = Controls { forward: 1.0, strafe: 1.0, ..Controls::default() };
+        let p = m.tick(&world).unwrap();
+        assert!(p.input_data.contains(&F::Up) && p.input_data.contains(&F::Left));
+        assert_eq!(p.input_data.contains(&F::UpLeft), diagonal, "{mode:?}");
+        assert_eq!(p.input_mode, mode);
+    }
+}
+
+/// Mouse input reports its sprint key as Sprinting, held or not sprinting; touch input reports the sprint itself.
+#[test]
+fn a_keyboard_reports_its_sprint_key_as_sprinting() {
+    use acacia_client::proto::types::InputData as F;
+    use acacia_physics::test_world::{TestBlock, TestWorld};
+    let mut world = TestWorld::new();
+    world.fill(Some(TestBlock::Stone), [-5, 63, -5], [5, 63, 5]);
+    for (mouse, flagged) in [(true, true), (false, false)] {
+        let mut m = Movement::new();
+        m.mouse_input = mouse;
+        m.start([0.5, 64.0, 0.5], 0.0, 0.0);
+        m.controls = Controls { sprint: true, ..Controls::default() };
+        let p = m.tick(&world).unwrap();
+        assert!(!m.sprinting());
+        assert!(p.input_data.contains(&F::SprintDown));
+        assert_eq!(p.input_data.contains(&F::Sprinting), flagged, "mouse {mouse}");
+    }
+}
+
+/// Soul Speed's additive boost under the sprint boost's name stays in the movement speed; a multiplying one comes off.
+#[test]
+fn an_additive_sprint_named_boost_stays_in_the_movement_speed() {
+    use acacia_client::proto::packets::UpdateAttributes;
+    use acacia_client::proto::types::{PlayerAttributesItem, PlayerAttributesItemModifiersItem};
+    let modifier = |operation, amount| PlayerAttributesItemModifiersItem {
+        id: String::new(),
+        name: "Sprinting speed boost".into(),
+        amount,
+        operation,
+        operand: 2,
+        serializable: false,
+    };
+    for (operation, amount, current, speed) in [(0, 0.061_5, 0.161_5f32, 0.161_5f32), (2, 0.3, 0.13, 0.13 / 1.3)] {
+        let mut m = Movement::new();
+        m.start([0.5, 64.0, 0.5], 0.0, 0.0);
+        let item = PlayerAttributesItem {
+            min: 0.0,
+            max: f32::MAX,
+            current,
+            default_min: 0.0,
+            default_max: f32::MAX,
+            default: 0.1,
+            name: "minecraft:movement".into(),
+            modifiers: vec![modifier(operation, amount)],
+        };
+        m.apply(&raw(&UpdateAttributes { runtime_entity_id: ME.runtime_entity_id, attributes: vec![item], tick: 0 }), &ME).unwrap();
+        assert_eq!(m.physics.as_ref().unwrap().movement_attribute, speed, "operation {operation}");
+    }
+}
+
+/// Mouse input reports its sneak key as Sneaking with the key's raw edges, even flying; touch input reports the sneak.
+#[test]
+fn a_keyboard_reports_its_sneak_key_while_flying() {
+    use acacia_client::proto::types::InputData as F;
+    let world = acacia_physics::test_world::TestWorld::new();
+    for (mouse, reported) in [(true, true), (false, false)] {
+        let mut m = Movement::new();
+        m.mouse_input = mouse;
+        m.start([0.5, 100.0, 0.5], 0.0, 0.0);
+        m.physics.as_mut().unwrap().flight.flying = true;
+        m.physics.as_mut().unwrap().flight.may_fly = true;
+        m.tick(&world);
+        m.controls = Controls { sneak: true, ..Controls::default() };
+        let p = m.tick(&world).unwrap();
+        assert!(!m.sneaking());
+        assert_eq!(p.input_data.contains(&F::Sneaking), reported, "mouse {mouse}");
+        assert_eq!(p.input_data.contains(&F::SneakPressedRaw), reported, "mouse {mouse}");
+    }
+}
