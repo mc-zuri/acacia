@@ -18,6 +18,8 @@ pub struct DrawnFace {
     pub texture: u16,
     /// Texels at each corner, as the shader reads them; the texture repeats every 16.
     pub uv: [[f32; 2]; 4],
+    /// The colour the texture is multiplied by, when the face is tinted.
+    pub tint: Option<[u8; 3]>,
 }
 
 /// Every face of `mesh`, a section whose block origin is `origin`; of liquid faces, only those
@@ -62,7 +64,8 @@ fn model_face(records: &[Quad], origin: [i32; 3]) -> DrawnFace {
     };
     let kind = (r0[0] & CORNER2 != 0).then_some(u32::from(LIQUID));
     let texture = (r0[0] >> 16 & 4095) as u16;
-    DrawnFace { corners: [c0, c1, c2, c3].map(|c| world(origin, c)), light: records[0].1, kind, texture, uv: [t0, t1, t2, t3] }
+    let tint = (r0[0] >> 14 & 3 != 0).then(|| [r1[0], r1[0] >> 7, r1[0] >> 14].map(|c| ((c & 127) << 1) as u8));
+    DrawnFace { corners: [c0, c1, c2, c3].map(|c| world(origin, c)), light: records[0].1, kind, texture, uv: [t0, t1, t2, t3], tint }
 }
 
 fn plain_faces(q: &Quad, origin: [i32; 3], out: &mut Vec<DrawnFace>) {
@@ -74,6 +77,7 @@ fn plain_faces(q: &Quad, origin: [i32; 3], out: &mut Vec<DrawnFace>) {
     let local = [w0 & 511, (w0 >> 9) & 511, (w0 >> 18) & 511].map(|v| v as f32);
     let size = [(q.0[1] & 255) + 1, ((q.0[1] >> 8) & 255) + 1].map(|v| v as f32);
     let texture = (q.0[1] >> 18 & 4095) as u16;
+    let tint = (q.0[1] >> 30 != 0).then(|| [q.0[2] >> 11, q.0[2] >> 18, q.0[2] >> 25].map(|c| ((c & 127) << 1) as u8));
     const CORNERS: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
     if kind >= 6 {
         // Cross planes (gpu/terrain.wgsl): one diagonal of the block, front or back.
@@ -82,7 +86,7 @@ fn plain_faces(q: &Quad, origin: [i32; 3], out: &mut Vec<DrawnFace>) {
             world(origin, [local[0] + if kind >= 8 { size[0] - t } else { t }, local[1] + v * size[1], local[2] + t])
         });
         let uv = CORNERS.map(|[u, v]| [u * size[0], -(local[1] + v * size[1])]);
-        out.push(DrawnFace { corners, light: q.1, kind: Some(kind), texture, uv });
+        out.push(DrawnFace { corners, light: q.1, kind: Some(kind), texture, uv, tint });
         return;
     }
     let (_, ua, va) = AXES[kind as usize];
@@ -98,7 +102,7 @@ fn plain_faces(q: &Quad, origin: [i32; 3], out: &mut Vec<DrawnFace>) {
                 p
             });
             let uv = at.map(|p| axis_uv(kind, p, q.0[1] >> 16 & 3, q.0[2] >> 8 & 1 == 1));
-            out.push(DrawnFace { corners: at.map(|p| world(origin, p)), light: q.1, kind: Some(kind), texture, uv });
+            out.push(DrawnFace { corners: at.map(|p| world(origin, p)), light: q.1, kind: Some(kind), texture, uv, tint });
         }
     }
 }
