@@ -242,15 +242,26 @@ impl Smoother {
         let t = self.progress();
         let hittable = |(e, to): &(Tracked, Motion)| {
             let (width, height) = e.hitbox?;
-            Some(EntityBox { runtime_id: e.runtime_id, feet: self.blend(e.runtime_id, *to, t).position, width, height })
+            let feet = self.blend(e.runtime_id, *to, t).position - DVec3::Y * above_wheels(&e.kind);
+            Some(EntityBox { runtime_id: e.runtime_id, feet, width, height })
         };
         self.to.iter().filter_map(hittable).collect()
     }
 }
 
+/// How far above its box's floor an entity's position is: a minecart's is 0.35 above its wheels, as its model is drawn.
+fn above_wheels(kind: &str) -> f64 {
+    if kind.ends_with("minecart") { 0.35 } else { 0.0 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_minecart_is_hit_where_it_is_drawn() {
+        assert_eq!((above_wheels("minecraft:minecart"), above_wheels("minecraft:hopper_minecart"), above_wheels("minecraft:cow")), (0.35, 0.35, 0.0));
+    }
 
     #[test]
     fn legs_swing_while_walking_and_settle_when_standing() {
