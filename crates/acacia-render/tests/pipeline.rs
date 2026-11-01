@@ -87,7 +87,7 @@ fn vanilla_blocks_resolve_to_textures_and_shapes() {
     assert_eq!(get("minecraft:water", "liquid_depth=0").layer, Layer::Translucent);
     assert_eq!(get("minecraft:short_grass", "").shape, Shape::Cross);
     let first = |name: &str| table.get(registry.states_of(name).next().unwrap().0);
-    assert!(matches!(first("minecraft:oak_stairs").shape, Shape::Boxes(_)));
+    assert!(matches!(first("minecraft:oak_stairs").shape, Shape::Model(_)));
     assert_eq!(first("minecraft:oak_leaves").material[0], Material::Cutout);
     assert_ne!(first("minecraft:sea_lantern").textures[0], 0);
     let water = first("minecraft:water").textures[2];

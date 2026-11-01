@@ -3,8 +3,7 @@
 pub mod cull;
 mod facing;
 pub mod fluid;
-mod lever;
-mod rail;
+pub mod layout;
 pub mod light;
 pub mod model;
 pub mod placed;
@@ -117,9 +116,15 @@ impl BlockTable {
     pub fn build(registry: &BlockRegistry, pack: &Pack) -> (BlockTable, Atlas, BuildReport) {
         let mut textures = Textures::new(pack);
         let mut report = BuildReport::default();
+        // Entity models and liquids are drawn their own way.
+        let own_way = |state: &BlockState| model::classify(state).is_some() || state.is_liquid();
+        let mut laid = layout::lay_out(registry, pack, own_way, &mut |path| textures.is_grey(path));
         let blocks = (0..registry.len() as u32)
             .map(|id| {
                 let state = registry.get(id).expect("id below len");
+                if let Some(laid) = laid[id as usize].take() {
+                    return laid_block(state, laid, &mut textures);
+                }
                 let faces = face_names(pack, state);
                 if faces.is_none() && classify_needs_texture(state) {
                     report.blocks_without_textures.push(state.name);
@@ -197,19 +202,6 @@ fn build_block(state: &BlockState, faces: Option<[String; 6]>, textures: &mut Te
     let name = short_name(state.name);
     let model = model::classify(state).map(Arc::new);
     let shape = if model.is_some() { Shape::None } else { shape::classify(state) };
-    // A lever takes two images: its model is built here, where they resolve.
-    let shape = match name {
-        "lever" => {
-            let (direction, thrown) = (state.property("lever_direction").unwrap_or_default(), state.property("open_bit") == Some("1"));
-            Shape::Model(lever::faces(direction, thrown, textures.resolve("cobblestone").layer, textures.resolve("lever").layer))
-        }
-        "rail" | "golden_rail" | "detector_rail" | "activator_rail" => {
-            let direction = state.property("rail_direction").and_then(|d| d.parse().ok()).unwrap_or(0);
-            let image = rail::texture(name, direction, state.property("rail_data_bit") == Some("1"));
-            Shape::Model(rail::faces(direction, textures.resolve(image).layer))
-        }
-        _ => shape,
-    };
     let resolved = match faces {
         Some(f) if shape != Shape::None => f.map(|t| textures.resolve(&t)),
         _ => [Resolved::MISSING; 6],
@@ -265,6 +257,123 @@ fn build_block(state: &BlockState, faces: Option<[String; 6]>, textures: &mut Te
     }
 }
 
+/// A state the layout draws: as a cube the mesher can merge when its faces are a full block's, else as its faces.
+fn laid_block(state: &BlockState, laid: layout::Laid, textures: &mut Textures) -> RenderBlock {
+    use layout::element::{DIRS, Dir};
+    let layer = match laid.layer.as_str() {
+        _ if laid.faces.is_empty() => Layer::Invisible,
+        "invisible" => Layer::Invisible,
+        "blend" => Layer::Translucent,
+        _ => Layer::Solid,
+    };
+    let faces: Vec<ModelFace> = laid
+        .faces
+        .iter()
+        .map(|f| {
+            let r = textures.resolve_path(&f.texture);
+            let material = match () {
+                _ if r.overlay => Material::Overlay,
+                _ if layer == Layer::Translucent => Material::Blend,
+                _ if laid.layer == "cutout" => Material::Cutout,
+                _ => Material::Opaque,
+            };
+            ModelFace {
+                corners: [f.corners[0], f.corners[1], f.corners[3]],
+                uv: [f.uv[0], f.uv[1], f.uv[3]],
+                texture: r.layer,
+                tint: if f.tint || r.overlay { laid.tint } else { Tint::None },
+                material,
+                shade: f.shade.map(Dir::face),
+                ambient_occlusion: f.ao && f.shade.is_some(),
+                cull: f.cull.map(Dir::face),
+            }
+        })
+        .collect();
+    // A full block's six faces, each its side's and lying as a cube face can, draw as a cube.
+    let side_of = |dir: Dir| laid.faces.iter().position(|f| f.cull == Some(dir) && f.shade == Some(dir) && covers(f, dir));
+    let cube = (layer != Layer::Invisible && laid.faces.len() == 6)
+        .then(|| DIRS.map(|d| side_of(d).and_then(|i| Some((i, cube_turn(&laid.faces[i], d)?)))))
+        .filter(|sides| sides.iter().all(Option::is_some));
+    let mut block = RenderBlock {
+        shape: Shape::None,
+        layer,
+        textures: [0; 6],
+        tint: [Tint::None; 6],
+        material: [Material::Opaque; 6],
+        turns: [0; 6],
+        random: None,
+        offset: None,
+        occludes: false,
+        shades: false,
+        cull_same: !short_name(state.name).ends_with("leaves"),
+        fluid: Fluid::None,
+        fluid_height: (state.fluid_height() * 16.0).round() as u8,
+        fluid_rules: FluidRules::of(state),
+        model: None,
+        cull: None,
+        light: LightFacts::default(),
+    };
+    if let Some((image, tinted)) = &laid.cross {
+        let r = textures.resolve_path(image);
+        (block.shape, block.textures, block.material) = (Shape::Cross, [r.layer; 6], [Material::Cutout; 6]);
+        block.tint = [if *tinted { laid.tint } else { Tint::None }; 6];
+        block.light = LightFacts { emission: state.light_emission, dampening: state.light_filter, ambient_occlusion: state.light_emission == 0, ..LightFacts::default() };
+        return block;
+    }
+    match cube {
+        Some(sides) => {
+            for (dir, side) in DIRS.iter().zip(sides) {
+                let (i, turn) = side.expect("every side");
+                let at = usize::from(dir.face());
+                (block.textures[at], block.tint[at], block.material[at], block.turns[at]) = (faces[i].texture, faces[i].tint, faces[i].material, turn);
+            }
+            block.shape = Shape::Cube;
+        }
+        None if layer != Layer::Invisible => block.shape = Shape::Model(faces.into()),
+        None => {}
+    }
+    block.occludes = block.shape == Shape::Cube && layer == Layer::Solid && block.material.iter().all(|m| matches!(m, Material::Opaque | Material::Overlay));
+    block.shades = block.occludes;
+    block.light = LightFacts {
+        emission: state.light_emission,
+        dampening: state.light_filter,
+        solid_render: block.occludes,
+        full_collision: state.is_full_cube(),
+        emissive: false,
+        dark: block.occludes,
+        ambient_occlusion: state.light_emission == 0,
+        shape: 0,
+    };
+    block
+}
+
+/// The face fills its side of the block.
+fn covers(f: &layout::element::Baked, dir: layout::element::Dir) -> bool {
+    let plane = if matches!(dir.face(), 0 | 2 | 4) { 16.0 } else { 0.0 };
+    let on_corner = |v: f32| v.abs() < 1e-3 || (v - 16.0).abs() < 1e-3;
+    f.corners.iter().all(|p| (p[dir.axis()] - plane).abs() < 1e-3 && p.iter().all(|v| on_corner(*v)))
+}
+
+/// The turn ([`crate::mesh::quad::turned`]) that lays a cube face's texture where the baked face has it.
+fn cube_turn(f: &layout::element::Baked, dir: layout::element::Dir) -> Option<u8> {
+    use layout::element::Dir;
+    // Where a point of the side reads the texture when it lies unturned.
+    let project = |[x, y, z]: [f32; 3]| match dir {
+        Dir::Down => [x, 16.0 - z],
+        Dir::Up => [x, z],
+        Dir::North => [16.0 - x, 16.0 - y],
+        Dir::South => [x, 16.0 - y],
+        Dir::West => [z, 16.0 - y],
+        Dir::East => [16.0 - z, 16.0 - y],
+    };
+    (0..8).find(|turn| {
+        f.corners.iter().zip(&f.uv).all(|(p, uv)| {
+            let [u, v] = crate::mesh::quad::turned(*turn, project(*p));
+            (u - uv[0]).abs() < 1e-3 && (v - uv[1]).abs() < 1e-3
+        })
+    })
+}
+
 #[derive(Clone, Copy)]
 struct Resolved {
     layer: u16,
@@ -300,6 +409,62 @@ impl<'a> Textures<'a> {
         });
         self.by_name.insert(texture_name.to_owned(), r);
         r
+    }
+
+    /// An image by its path in the pack (`textures/blocks/stone`), animated as the pack's flipbooks say.
+    fn resolve_path(&mut self, path: &str) -> Resolved {
+        let key = format!("path:{path}");
+        if let Some(r) = self.by_name.get(&key) {
+            return *r;
+        }
+        let r = self.load_path(path).unwrap_or_else(|| {
+            self.missing.push(path.to_owned());
+            Resolved::MISSING
+        });
+        self.by_name.insert(key, r);
+        r
+    }
+
+    fn load_path(&mut self, path: &str) -> Option<Resolved> {
+        let file = self.pack.image_file(path)?;
+        // The terrain texture whose image it is: its flipbook and whether it is drawn as quarters.
+        let entry = self.pack.terrain_entries().find_map(|(name, _)| self.pack.texture(name).filter(|t| t.path == path).map(|t| (name.clone(), t)));
+        let quad = entry.as_ref().is_some_and(|(_, t)| t.quad);
+        // An image some terrain texture lists with an overlay colour keeps its tint mask in its alpha.
+        let overlay = self.pack.terrain_entries().any(|(_, e)| {
+            let list = e.get("textures").map(|t| t.as_array().cloned().unwrap_or_else(|| vec![t.clone()])).unwrap_or_default();
+            list.iter().any(|t| t.get("path").and_then(serde_json::Value::as_str) == Some(path) && t.get("overlay_color").is_some())
+        });
+        let layer = self.atlas.layers.len() as u16;
+        let warn = |e: &crate::Error| tracing::warn!(%e, "texture");
+        let image = match entry.as_ref().and_then(|(name, _)| self.pack.flipbook(name)) {
+            Some(book) => {
+                let strip = Texture::load_frames(&file, quad).inspect_err(warn).ok()?;
+                let still = strip.first()?.clone();
+                let animation = Animation::new(layer, strip, book);
+                let first = animation.as_ref().map_or(still, |a| a.at(0));
+                self.atlas.animations.extend(animation);
+                first
+            }
+            None => Texture::load(&file, quad).inspect_err(warn).ok()?,
+        };
+        let r = Resolved { layer, alpha: image.alpha(), overlay };
+        self.atlas.layers.push(image);
+        Some(r)
+    }
+
+    /// The image is grey on average, which a tint colours.
+    fn is_grey(&mut self, path: &str) -> bool {
+        let r = self.resolve_path(path);
+        if r.layer == 0 {
+            return false;
+        }
+        let pixels = self.atlas.layers[usize::from(r.layer)].rgba.as_chunks::<4>().0;
+        let (sum, n) = pixels.iter().filter(|p| p[3] >= 16).fold((0.0f32, 0u32), |(sum, n), p| {
+            let (max, min) = (p[0].max(p[1]).max(p[2]), p[0].min(p[1]).min(p[2]));
+            (sum + if max == 0 { 0.0 } else { f32::from(max - min) / f32::from(max) }, n + 1)
+        });
+        n > 0 && sum / (n as f32) < 0.12
     }
 
     fn load(&mut self, texture_name: &str) -> Option<Resolved> {

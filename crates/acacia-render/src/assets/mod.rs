@@ -98,6 +98,20 @@ impl Pack {
         }
     }
 
+    /// A block's `blocks.json` entry.
+    pub(crate) fn block_entry(&self, key: &str) -> Option<&Value> {
+        self.blocks.get(key)
+    }
+
+    /// A texture's `terrain_texture.json` entry.
+    pub(crate) fn terrain_entry(&self, key: &str) -> Option<&Value> {
+        self.terrain.get(key)
+    }
+
+    pub(crate) fn terrain_entries(&self) -> impl Iterator<Item = (&String, &Value)> {
+        self.terrain.iter()
+    }
+
     pub fn image_file(&self, path: &str) -> Option<PathBuf> {
         image_file(&self.root, path)
     }
