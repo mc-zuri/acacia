@@ -183,8 +183,10 @@ impl Lockstep {
                 self.tps = tps;
                 self.server_off = !gate;
                 self.state = if gate { LockstepState::Running } else { LockstepState::RealTime };
-                // The first tick needs no ended: nothing was started yet.
+                // The first tick needs no ended: nothing was started yet. It is granted now, as an ended
+                // would grant it: a hold for terrain gives up on it in time too.
                 self.granted = true;
+                self.ended_at = Some(Instant::now());
                 tracing::info!(tps, gate, "lockstep: the server answered");
             }
             Message::Ended { tick, level_tick } => {
