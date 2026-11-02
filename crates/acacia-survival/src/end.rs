@@ -462,7 +462,7 @@ pub async fn fight_dragon(ctx: &mut Ctx) -> SkillResult {
                 ));
                 // Home through the exit portal (past the credits) to the overworld.
                 if let Some(p) = portal {
-                    match nether::through(ctx, p, 0).await {
+                    match into_exit_portal(ctx, p).await {
                         Err(e) if e.fatal() => return Err(e),
                         Err(e) => ctx.say(&format!("not through the exit portal: {e}")),
                         Ok(()) => {
@@ -887,8 +887,45 @@ async fn uncage(ctx: &mut Ctx, c: [f32; 3]) -> SkillResult<u32> {
     Ok(broken)
 }
 
+/// Into the exit portal, as a player goes: up to the rim of the fountain's bedrock basin (nothing dug:
+/// it is bedrock), then on over it into the portal, until the server has the player home (past the
+/// credits, which the bot answers as soon as they start).
+pub async fn into_exit_portal(ctx: &mut Ctx, portal: [i32; 3]) -> SkillResult {
+    ctx.doing = format!("into the exit portal at {} {} {}", portal[0], portal[1], portal[2]);
+    let mut opts = crate::ctx::walk_opts();
+    opts.search.allow_dig = false;
+    opts.give_up_ticks = Some(600);
+    match ctx.walk_with(Goal::Near([portal[0], portal[1] + 1, portal[2]], 3.5), opts).await {
+        Err(e) if e.fatal() => return Err(e),
+        Err(e) => ctx.say(&format!("to the exit portal's rim: {e}; on from {:?}", ctx.feet())),
+        Ok(()) => {}
+    }
+    for _ in 0..400 {
+        if ctx.dimension() == 0 && ctx.bot.movement().is_some_and(|m| m.is_started()) {
+            ctx.wait(20).await?;
+            return Ok(());
+        }
+        if ctx.dimension() == 2 {
+            let target = [portal[0] as f32 + 0.5, portal[1] as f32 + 0.5, portal[2] as f32 + 0.5];
+            let _ = crate::ctx::bounded(ctx.bot.look_at([target[0], ctx.bot.eye_position()[1], target[2]])).await;
+            if let Some(c) = ctx.bot.controls() {
+                c.forward = 1.0;
+                c.jump = true;
+            }
+        }
+        ctx.bot.wait_ticks(1).await?;
+        ctx.housekeeping();
+        ctx.alive()?;
+    }
+    if let Some(c) = ctx.bot.controls() {
+        c.forward = 0.0;
+        c.jump = false;
+    }
+    Err(SkillError::Failed("the exit portal did not take the player home".into()))
+}
+
 /// An end portal block at the fountain: the exit portal, open once the dragon is dead.
-fn exit_portal(ctx: &Ctx) -> Option<[i32; 3]> {
+pub fn exit_portal(ctx: &Ctx) -> Option<[i32; 3]> {
     (-4..=4).flat_map(|dx| (-4..=4).flat_map(move |dz| (50..=75).map(move |y| [dx, y, dz]))).find(|p| ctx.bot.block_name(*p).is_some_and(|b| b == "minecraft:end_portal"))
 }
 
