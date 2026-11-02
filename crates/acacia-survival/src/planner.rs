@@ -279,7 +279,12 @@ async fn craft(ctx: &mut Ctx, item: &str, missing: u32, depth: u32) -> SkillResu
         let rare = needs.iter().any(|(n, _)| matches!(n, Need::Item(i) if ["gold", "diamond", "emerald", "netherite", "copper"].iter().any(|r| i.contains(r)) && !item.contains("diamond")));
         // An ingredient there is no known way to get makes a recipe a last resort too.
         let unknown = needs.iter().filter(|(n, c)| has(&ctx.bot, n) < c * crafts && !obtainable(ctx, n)).count() as u32;
-        let short_of: u32 = needs.iter().map(|(n, c)| (c * crafts).saturating_sub(has(&ctx.bot, n))).sum::<u32>() + if rare { 1000 } else { 0 } + unknown * 10_000;
+        // A dyed ingredient (black wool) costs a dye more than the white one a sheep gives: white wins a tie.
+        let dyed = needs
+            .iter()
+            .filter(|(n, c)| has(&ctx.bot, n) < c * crafts && matches!(n, Need::Item(i) if is_dyed(i)))
+            .count() as u32;
+        let short_of: u32 = needs.iter().map(|(n, c)| (c * crafts).saturating_sub(has(&ctx.bot, n))).sum::<u32>() + if rare { 1000 } else { 0 } + unknown * 10_000 + dyed * 5;
         if best.as_ref().is_none_or(|(s, ..)| short_of < *s) {
             best = Some((short_of, needs, crafts, !r.fits_2x2()));
         }
@@ -289,6 +294,15 @@ async fn craft(ctx: &mut Ctx, item: &str, missing: u32, depth: u32) -> SkillResu
         obtain_need(ctx, need.clone(), per_craft * crafts, depth + 1).await?;
     }
     skills::craft(ctx, item, missing, table).await
+}
+
+/// A coloured block or item other than white (`black_wool`, `red_carpet`).
+fn is_dyed(item: &str) -> bool {
+    const COLOURS: [&str; 15] = [
+        "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black",
+    ];
+    let name = short(item);
+    COLOURS.iter().any(|c| name.starts_with(&format!("{c}_")))
 }
 
 #[cfg(test)]
@@ -305,6 +319,14 @@ mod tests {
         ];
         let needs = needs_of(&inputs).unwrap();
         assert_eq!(needs, vec![(Need::Tag("minecraft:planks".into()), 2), (Need::Item("minecraft:stick".into()), 1)]);
+    }
+
+    #[test]
+    fn dyed_items_are_told_from_white_ones() {
+        assert!(is_dyed("minecraft:black_wool"));
+        assert!(is_dyed("minecraft:light_gray_wool"));
+        assert!(!is_dyed("minecraft:white_wool"));
+        assert!(!is_dyed("minecraft:oak_planks"));
     }
 
     #[test]
