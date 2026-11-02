@@ -44,6 +44,9 @@ fn nether_done(ctx: &Ctx) -> bool {
 }
 
 async fn nether(ctx: &mut Ctx) -> SkillResult {
+    // Died in the nether a little while ago: back there for what lies at the spot (rods and pearls),
+    // before it despawns.
+    crate::nether::back_for_drops(ctx).await?;
     // Rods: eight make sixteen powder.
     let rods = crate::end::EYES.div_ceil(2).saturating_sub(count(&ctx.bot, "blaze_rod") + count(&ctx.bot, "blaze_powder") / 2);
     if rods > 0 {

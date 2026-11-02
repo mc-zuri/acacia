@@ -954,3 +954,38 @@ mod tests {
         assert!(lob.0 > flat.0 + 10.0 && lob.1 > flat.1, "the lob is steeper and longer: {flat:?} {lob:?}");
     }
 }
+
+/// Back through the portal to where the player last died in the nether, while what it dropped there still
+/// lies (an item despawns 6000 ticks after it falls), and what is there picked up. Once a death.
+pub async fn back_for_drops(ctx: &mut Ctx) -> SkillResult {
+    let Some(death) = ctx.memory.deaths.last().cloned() else { return Ok(()) };
+    if death.dimension != NETHER || ctx.tick().saturating_sub(death.tick) > 4500 || ctx.drops_fetched == Some(death.tick) {
+        return Ok(());
+    }
+    ctx.drops_fetched = Some(death.tick);
+    to_nether(ctx).await?;
+    ctx.doing = format!("back for the drops at {} {} {}", death.at[0], death.at[1], death.at[2]);
+    let mut opts = crate::ctx::walk_opts();
+    opts.give_up_ticks = Some(600);
+    match ctx.walk_with(Goal::Near(death.at, 2.0), opts).await {
+        Err(e) if e.fatal() => return Err(e),
+        Err(e) => {
+            ctx.say(&format!("not back at the death spot: {e}"));
+            return Ok(());
+        }
+        Ok(()) => {}
+    }
+    let before = (count(&ctx.bot, "blaze_rod"), count(&ctx.bot, "ender_pearl"));
+    skills::collect(ctx, death.at).await?;
+    for _ in 0..4 {
+        let Some(drop) = ctx.drops_near(ctx.feet(), 8.0).first().copied() else { break };
+        skills::collect(ctx, drop).await?;
+    }
+    let line = format!(
+        "back at the death spot: {} rods, {} pearls picked up",
+        count(&ctx.bot, "blaze_rod").saturating_sub(before.0),
+        count(&ctx.bot, "ender_pearl").saturating_sub(before.1)
+    );
+    ctx.say(&line);
+    Ok(())
+}

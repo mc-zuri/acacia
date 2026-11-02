@@ -165,6 +165,8 @@ pub struct Ctx {
     pub cage_later: HashMap<u64, u64>,
     /// When the crystals given up on are tried again, at the soonest.
     pub crystal_retry_at: u64,
+    /// The death (its tick) whose drops a trip back has gone for already.
+    pub drops_fetched: Option<u64>,
     /// The dragon died in this run.
     pub dragon_killed: bool,
     /// The server's last death message for the player (`death.attack.zombie`).
@@ -220,6 +222,7 @@ impl Ctx {
             uncaged: Vec::new(),
             cage_later: HashMap::new(),
             crystal_retry_at: 0,
+            drops_fetched: None,
             after_death: Vec::new(),
             heartbeat: wall_watchdog(&log_name),
             last_status: 0,
