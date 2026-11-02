@@ -269,6 +269,12 @@ pub async fn find_fortress(ctx: &mut Ctx) -> SkillResult<[i32; 3]> {
     }
     // The spiral goes on from where the last search left it (round the same start), not over the
     // ground it has seen already.
+    // A spiral searched to its end: a new one round where the player is now, over ground it has not seen.
+    if ctx.memory.fortress_search_leg >= 24 {
+        ctx.memory.fortress_search_start = Some(ctx.feet());
+        ctx.memory.fortress_search_leg = 0;
+        ctx.say("fortress search: a new spiral round here");
+    }
     let start = *ctx.memory.fortress_search_start.get_or_insert(ctx.feet());
     let first = ctx.memory.fortress_search_leg;
     for leg in first..first + 8 {
