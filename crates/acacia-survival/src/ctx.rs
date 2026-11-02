@@ -148,10 +148,14 @@ pub struct Ctx {
     pub shots: HashMap<u64, u32>,
     /// The crystal being taken, kept until it is gone or left.
     pub crystal_target: Option<u64>,
+    /// Where each crystal was found shootable from with a clear arc.
+    pub shot_spots: std::collections::HashMap<u64, [i32; 3]>,
     /// The dragon died in this run.
     pub dragon_killed: bool,
     /// The server's last death message for the player (`death.attack.zombie`).
     pub death_message: Option<String>,
+    /// The height at the last look, for the fall reflex.
+    last_height: f32,
     /// In a shelter waiting for the day (no night interruptions meanwhile).
     pub sheltering: bool,
     /// Where the player last stood alive, and in which dimension.
@@ -186,11 +190,13 @@ impl Ctx {
             progress: Default::default(),
             last_alive: ([0, 0, 0], 0),
             sheltering: false,
+            last_height: 0.0,
             death_message: None,
             dragon_killed: false,
             aim_bias: HashMap::new(),
             shots: HashMap::new(),
             crystal_target: None,
+            shot_spots: Default::default(),
             after_death: Vec::new(),
             heartbeat: wall_watchdog(&log_name),
             last_status: 0,
@@ -269,9 +275,64 @@ impl Ctx {
         self.bot.wait_ticks(1).await?;
         self.housekeeping();
         self.alive()?;
+        if self.falling_fast() {
+            self.clutch().await?;
+        }
         if self.short_of_air() {
             self.breathe().await?;
         }
+        Ok(())
+    }
+
+    /// The simulation's height, and how far it fell since the last look.
+    fn height(&self) -> f32 {
+        self.bot.movement().and_then(|m| m.position()).map_or(self.bot.state().player.position.y - 1.62, |p| p[1])
+    }
+
+    /// Falling faster than a jump comes down, with a water bucket to land in.
+    pub fn falling_fast(&mut self) -> bool {
+        let y = self.height();
+        let fell = self.last_height - y;
+        self.last_height = y;
+        fell > 0.6 && crate::planner::count(&self.bot, "water_bucket") > 0
+    }
+
+    /// A water bucket's landing: the bucket in hand, the water poured on the ground just before it is
+    /// hit, taken up again after.
+    pub async fn clutch(&mut self) -> SkillResult {
+        let tick = self.tick();
+        self.log.collapsed(tick, "fall", "reflex fall (water bucket)");
+        crate::skills::hold(self, "water_bucket").await?;
+        for _ in 0..80 {
+            let feet = self.feet();
+            let ground = (1..40).map(|d| [feet[0], feet[1] - d, feet[2]]).find(|p| crate::skills::solid(self, *p));
+            let Some(ground) = ground else { break };
+            let above = self.height() - (ground[1] + 1) as f32;
+            if above <= 0.1 {
+                break;
+            }
+            if above < 4.5 {
+                if let Some(c) = self.bot.controls() {
+                    c.pitch = 89.0;
+                }
+                if bounded(self.bot.use_item_on_block(ground, acacia_bot::interact::Face::Up)).await.is_ok() {
+                    self.bot.wait_ticks(4).await?;
+                    // Up again with the bucket.
+                    if crate::planner::count(&self.bot, "bucket") > 0 {
+                        let water = [ground[0], ground[1] + 1, ground[2]];
+                        let _ = crate::skills::hold(self, "bucket").await;
+                        let _ = bounded(self.bot.use_item_on_block(water, acacia_bot::interact::Face::Up)).await;
+                    }
+                    break;
+                }
+            }
+            self.bot.wait_ticks(1).await?;
+            self.alive()?;
+        }
+        if let Some(c) = self.bot.controls() {
+            c.pitch = 0.0;
+        }
+        self.last_height = self.height();
         Ok(())
     }
 
@@ -427,6 +488,12 @@ impl Ctx {
                 nav = Navigator::new(goal.clone(), opts.clone());
                 continue;
             }
+            if self.falling_fast() {
+                self.bot.stop_pathing();
+                self.clutch().await?;
+                nav = Navigator::new(goal.clone(), opts.clone());
+                continue;
+            }
             if fights < 20
                 && let Some(target) = self.threat()
             {
@@ -457,7 +524,13 @@ impl Ctx {
             .bot
             .state()
             .entities
-            .nearest(me, |e| is_hostile(&e.kind) && e.distance_sq(me) < FIGHT_RANGE * FIGHT_RANGE * 2.0)
+            .nearest(me, |e| {
+                is_hostile(&e.kind)
+                    && e.distance_sq(me) < FIGHT_RANGE * FIGHT_RANGE * 2.0
+                    // An enderman leaves a player be until it is looked at or hit; one that came up
+                    // to the player is angry.
+                    && (short(&e.kind) != "enderman" || e.distance_sq(me) < 3.0 * 3.0)
+            })
             .filter(|e| e.distance_sq(me) < (FIGHT_RANGE + 1.62).powi(2))
             .map(|e| e.runtime_id);
         // Those that shoot are met before they wear the player down from afar.

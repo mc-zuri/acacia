@@ -68,6 +68,20 @@ pub async fn find_stronghold(ctx: &mut Ctx) -> SkillResult<[i32; 3]> {
         return Ok(s.at);
     }
     nether::to_overworld(ctx).await?;
+    // A broken one known: towards the next of the ring's three (a third of a turn round the origin),
+    // where the eyes lead to that one instead.
+    if let Some(&bad) = ctx.memory.broken_strongholds.last() {
+        let turn = 2.0 * std::f32::consts::PI / 3.0 * if ctx.memory.broken_strongholds.len() % 2 == 1 { 1.0 } else { -1.0 };
+        let (s, c) = turn.sin_cos();
+        let (x, z) = (bad[0] as f32 * c - bad[2] as f32 * s, bad[0] as f32 * s + bad[2] as f32 * c);
+        let (x, z) = ((x * 0.8) as i32, (z * 0.8) as i32);
+        ctx.say(&format!("towards another stronghold, about {x} {z}"));
+        match skills::travel(ctx, x, z).await {
+            Err(e) if e.fatal() => return Err(e),
+            Err(e) => ctx.note_error(&e),
+            Ok(()) => {}
+        }
+    }
     let mut last: Option<(f32, f32)> = None;
     let mut thrown_at: Option<[i32; 3]> = None;
     for throw in 0..40 {
@@ -144,7 +158,8 @@ pub async fn find_stronghold(ctx: &mut Ctx) -> SkillResult<[i32; 3]> {
 /// The portal room's frames, once a loaded chunk holds them.
 fn known_frames(ctx: &mut Ctx) -> Option<[i32; 3]> {
     ctx.scan.poll(&ctx.bot);
-    let (p, _) = *ctx.scan.nearest(ctx.feet(), 192, |b| short(b) == "end_portal_frame", |_| false).first()?;
+    let broken = ctx.memory.broken_strongholds.clone();
+    let (p, _) = *ctx.scan.nearest(ctx.feet(), 192, |b| short(b) == "end_portal_frame", |p| broken.iter().any(|b| crate::scan::dist2(*b, p) < 64 * 64)).first()?;
     ctx.memory.stronghold = Some(Place { at: p, dimension: OVERWORLD });
     ctx.say(&format!("stronghold portal room at {} {} {}", p[0], p[1], p[2]));
     Some(p)
@@ -152,7 +167,73 @@ fn known_frames(ctx: &mut Ctx) -> Option<[i32; 3]> {
 
 /// Puts an eye in every frame that has none; true once the portal is open.
 pub async fn fill_frames(ctx: &mut Ctx, near: [i32; 3]) -> SkillResult<bool> {
-    let frames: Vec<[i32; 3]> = ctx.scan.nearest(near, 16, |b| short(b) == "end_portal_frame", |_| false).into_iter().map(|(p, _)| p).collect();
+    let mut frames: Vec<[i32; 3]> = ctx.scan.nearest(near, 16, |b| short(b) == "end_portal_frame", |_| false).into_iter().map(|(p, _)| p).collect();
+    // Not all twelve in the index yet (a chunk of the room not loaded): to their middle, and again.
+    if (1..12).contains(&frames.len()) {
+        let n = frames.len() as i32;
+        let middle = [frames.iter().map(|f| f[0]).sum::<i32>() / n, frames[0][1] + 1, frames.iter().map(|f| f[2]).sum::<i32>() / n];
+        ctx.doing = format!("to the middle of the portal room at {} {} {}", middle[0], middle[1], middle[2]);
+        match ctx.walk(Goal::Near(middle, 3.0)).await {
+            Err(e) if e.fatal() => return Err(e),
+            _ => {}
+        }
+        ctx.wait(20).await?;
+        ctx.scan.poll(&ctx.bot);
+        frames = ctx.scan.nearest(middle, 16, |b| short(b) == "end_portal_frame", |_| false).into_iter().map(|(p, _)| p).collect();
+    }
+    // The frames as the world has them round the ones the index gave (it may hold only some).
+    if let Some(first) = frames.first().copied() {
+        let n = frames.len() as i32;
+        let (cx, cz) = (frames.iter().map(|f| f[0]).sum::<i32>() / n, frames.iter().map(|f| f[2]).sum::<i32>() / n);
+        let mut direct = Vec::new();
+        for dx in -4..=4 {
+            for dz in -4..=4 {
+                let p = [cx + dx, first[1], cz + dz];
+                if ctx.bot.block_name(p).is_some_and(|b| short(b) == "end_portal_frame") {
+                    direct.push(p);
+                }
+            }
+        }
+        if direct.len() > frames.len() {
+            frames = direct;
+        }
+        if frames.len() < 12 {
+            // What stands where the ring's missing frames would be.
+            let (x0, x1) = (frames.iter().map(|f| f[0]).min().unwrap_or(0), frames.iter().map(|f| f[0]).max().unwrap_or(0));
+            let (z0, z1) = (frames.iter().map(|f| f[2]).min().unwrap_or(0), frames.iter().map(|f| f[2]).max().unwrap_or(0));
+            let mut seen = Vec::new();
+            for x in (x0 - 4)..=(x1 + 4) {
+                for z in (z0 - 4)..=(z1 + 4) {
+                    for dy in -1..=1 {
+                        let p = [x, first[1] + dy, z];
+                        if let Some(b) = ctx.bot.block_name(p).map(short)
+                            && (b.contains("portal") || b.contains("stone_brick") && dy == 0 && (x == x0 - 1 || x == x1 + 1 || z == z0 - 1 || z == z1 + 1))
+                        {
+                            seen.push(format!("{b}@{x},{},{z}", first[1] + dy));
+                        }
+                    }
+                }
+            }
+            // The ring's cells with nothing to read or something else there.
+            for x in (x0 - 1)..=(x1 + 1) {
+                for z in (z0 - 1)..=(z1 + 1) {
+                    let on_ring = (x == x0 - 1 || x == x1 + 1 || z == z0 - 1 || z == z1 + 1) || x == x0 || x == x1 || z == z0 || z == z1;
+                    let p = [x, first[1], z];
+                    if on_ring && !frames.contains(&p) && (x - x0).abs().min((x - x1).abs()) <= 1 {
+                        seen.push(format!("{}@{x},{z}", ctx.bot.block_name(p).map_or("unknown", short)));
+                    }
+                }
+            }
+            seen.truncate(40);
+            let line = format!("portal room near the frames: {}", seen.join(" "));
+            ctx.say(&line);
+            // Gone for good: this portal will not open. Another stronghold.
+            ctx.say(&format!("the portal room at {first:?} has {} of its 12 frames: another stronghold", frames.len()));
+            ctx.memory.broken_strongholds.push(first);
+            ctx.memory.stronghold = None;
+            return Ok(false);
+        }
+    }
     let filled = |ctx: &Ctx, f: [i32; 3]| ctx.bot.block_state(f).is_some_and(|s| s.properties.contains("end_portal_eye_bit=1"));
     let before = frames.iter().filter(|f| filled(ctx, **f)).count();
     // Far from the room: over it first, then straight down to its floor (short searches, not one
@@ -204,7 +285,18 @@ pub async fn fill_frames(ctx: &mut Ctx, near: [i32; 3]) -> SkillResult<bool> {
             let eye = ctx.bot.eye_position();
             let (dx, dy, dz) = (frame[0] as f32 + 0.5 - eye[0], frame[1] as f32 + 0.8 - eye[1], frame[2] as f32 + 0.5 - eye[2]);
             let distance = (dx * dx + dy * dy + dz * dz).sqrt();
-            let outcome = crate::ctx::bounded(ctx.bot.use_item_on_block(frame, Face::Up)).await;
+            // The top first; a hidden top, any face in sight (the eye goes in from any).
+            let mut outcome = crate::ctx::bounded(ctx.bot.use_item_on_block(frame, Face::Up)).await;
+            if outcome.is_err() {
+                for face in [Face::North, Face::South, Face::East, Face::West] {
+                    if ctx.bot.sees_face(frame, face) {
+                        outcome = crate::ctx::bounded(ctx.bot.use_item_on_block(frame, face)).await;
+                        if outcome.is_ok() {
+                            break;
+                        }
+                    }
+                }
+            }
             ctx.wait(3).await?;
             if !filled(ctx, frame) {
                 let state = ctx.bot.block_state(frame).map_or("?".to_owned(), |s| format!("{}[{}]", short(s.name), s.properties));
@@ -222,7 +314,8 @@ pub async fn fill_frames(ctx: &mut Ctx, near: [i32; 3]) -> SkillResult<bool> {
         }
     }
     let after = frames.iter().filter(|f| filled(ctx, **f)).count();
-    ctx.say(&format!("end portal frames: {} found, {before} filled before, {after} now", frames.len()));
+    let at: Vec<String> = frames.iter().map(|f| format!("{} {} {}", f[0], f[1], f[2])).collect();
+    ctx.say(&format!("end portal frames: {} found, {before} filled before, {after} now ({})", frames.len(), at.join(", ")));
     ctx.wait(10).await?;
     ctx.scan.poll(&ctx.bot);
     Ok(!ctx.scan.nearest(near, 16, |b| short(b) == "end_portal", |_| false).is_empty())
@@ -290,7 +383,8 @@ pub async fn to_end(ctx: &mut Ctx) -> SkillResult {
 fn dragon_bar(ctx: &Ctx) -> Option<f32> {
     let me = ctx.me();
     let health = ctx.bot.state().entities.nearest(&me, |e| short(&e.kind) == "ender_dragon").and_then(|e| e.health()).map(|h| h / 200.0);
-    health.or_else(|| ctx.bot.state().environment.boss_bars.values().find(|b| b.title.to_lowercase().contains("dragon")).map(|b| b.progress))
+    // The boss bar first: the health attribute is sent when it spawns and seldom after.
+    ctx.bot.state().environment.boss_bars.values().find(|b| b.title.to_lowercase().contains("dragon")).map(|b| b.progress).or(health)
 }
 
 pub fn dragon_dead(ctx: &Ctx) -> bool {
@@ -306,6 +400,7 @@ pub async fn fight_dragon(ctx: &mut Ctx) -> SkillResult {
     let mut quiet = 0;
     // Shots per crystal (kept across deaths in ctx): one that will not break is left after a few.
     let mut lowest = 1.0f32;
+    let mut next_trace = 0u64;
     for _ in 0..4000 {
         ctx.alive()?;
         if let Some(b) = dragon_bar(ctx).filter(|b| *b < lowest - 0.01) {
@@ -366,6 +461,21 @@ pub async fn fight_dragon(ctx: &mut Ctx) -> SkillResult {
         } else {
             quiet = 0;
         }
+        if ctx.tick() >= next_trace {
+            next_trace = ctx.tick() + 200;
+            let d = dragon.and_then(|(id, _)| ctx.entity(id)).map(|e| (e.position.clone(), e.health()));
+            let bars: Vec<String> = ctx.bot.state().environment.boss_bars.values().map(|b| format!("{}={:.2}", b.title, b.progress)).collect();
+            let line = format!(
+                "dragon trace: dragon {} health {:?} bars [{}]; me {:?} hp {:.0}",
+                d.as_ref().map_or("-".to_owned(), |(p, _)| format!("{:.0} {:.0} {:.0}", p.x, p.y, p.z)),
+                d.and_then(|(_, h)| h),
+                bars.join(" "),
+                ctx.feet(),
+                ctx.bot.state().player.health
+            );
+            tracing::info!(target: "acacia_survival::dragon", "{line}");
+            ctx.say(&line);
+        }
         if ctx.tick() % 600 == 0 {
             let crystals = ctx.bot.state().entities.iter().filter(|e| short(&e.kind) == "ender_crystal").count();
             let line = format!(
@@ -385,26 +495,51 @@ pub async fn fight_dragon(ctx: &mut Ctx) -> SkillResult {
             .nearest(&me, |e| short(&e.kind) == "ender_crystal" && e.distance_sq(&me) < 64.0 * 64.0 && ctx.shots.get(&e.runtime_id).is_none_or(|n| *n < 10))
             .map(|e| e.runtime_id));
         ctx.crystal_target = crystal;
-        if let Some(target) = ctx.threat() {
+        // Landed: nothing comes before the sword.
+        let perched = dragon.is_some_and(|(d, _)| ctx.entity(d).is_some_and(|e| e.position.y < 75.0 && e.position.x.hypot(e.position.z) < 12.0));
+        let crystal = crystal.filter(|_| !perched);
+        if let Some(target) = ctx.threat().filter(|_| !perched) {
             ctx.fight(target).await?;
-        } else if let Some(c) = crystal.filter(|_| count(&ctx.bot, "arrow") > 0) {
-            take_crystal(ctx, c).await?;
+        } else if let Some(c) = crystal.filter(|_| count(&ctx.bot, "arrow") > 0 && SHOOT_CRYSTALS) {
+            if CRYSTAL_TOWERS {
+                take_crystal(ctx, c).await?;
+            } else {
+                far_shots(ctx, c).await?;
+            }
         } else if let Some((d, dist2)) = dragon {
             ctx.doing = format!("fight the dragon ({:.0}% left)", bar.unwrap_or(1.0) * 100.0);
             // Landed on the fountain (or swooping low): the sword, at its head.
             let low = ctx.entity(d).is_some_and(|e| e.position.y < 75.0 && e.position.x.hypot(e.position.z) < 12.0);
             if dist2 < 36.0 || low {
                 skills::equip_best(ctx, "sword").await;
-                for _ in 0..40 {
+                for _ in 0..60 {
                     let Some(e) = ctx.entity(d) else { break };
                     let p = e.position.clone();
+                    if ctx.bot.state().player.health < 10.0 {
+                        skills::eat(ctx).await?;
+                    }
+                    // Its breath on the ground here: out of the swing, to the loop's step away.
+                    let me_now = ctx.me();
+                    if ctx.bot.state().entities.nearest(&me_now, |e| matches!(short(&e.kind), "area_effect_cloud" | "dragon_fireball") && e.distance_sq(&me_now) < 5.0 * 5.0).is_some() {
+                        break;
+                    }
+                    // A jump, and the blow on the way down (a critical hit); one blow each ten ticks,
+                    // the dragon's own guard after a hit.
+                    if let Some(c) = ctx.bot.controls() {
+                        c.jump = true;
+                    }
+                    ctx.wait(2).await?;
+                    if let Some(c) = ctx.bot.controls() {
+                        c.jump = false;
+                    }
+                    ctx.wait(5).await?;
                     if crate::ctx::bounded(ctx.bot.attack(d)).await.is_err() {
                         let mut opts = crate::ctx::walk_opts();
                         opts.give_up_ticks = Some(20);
                         let _ = ctx.walk_with(Goal::Near([p.x as i32, 64, p.z as i32], 3.0), opts).await;
                     }
-                    ctx.step().await?;
-                    if ctx.bot.state().player.health < 8.0 {
+                    ctx.wait(3).await?;
+                    if ctx.bot.state().player.health < 10.0 {
                         break;
                     }
                 }
@@ -427,8 +562,186 @@ pub async fn fight_dragon(ctx: &mut Ctx) -> SkillResult {
             }
         }
     }
-    Err(SkillError::Failed(format!("the dragon still lives ({:.0}%)", dragon_bar(ctx).unwrap_or(1.0) * 100.0)))
+    // A long round, no failure: the runner comes back to it (out of ticks ends it).
+    let line = format!("dragon fight goes on ({:.0}% left)", dragon_bar(ctx).unwrap_or(1.0) * 100.0);
+    ctx.say(&line);
+    Err(SkillError::Interrupted("dragon"))
 }
+
+/// Where the crystals are shot from: a tower by the fountain, this high. From up there the tall
+/// pillars' crystals are a little above the eye and the short ones below it, so every shot clears its
+/// pillar's top (from the ground only the short pillars' do).
+const SNIPER_SPOT: [i32; 3] = [0, 95, 14];
+
+/// Every crystal in sight shot from a guarded tower by the fountain, a few arrows each; then down.
+async fn snipe_crystals(ctx: &mut Ctx) -> SkillResult {
+    let feet = ctx.feet();
+    if (feet[0] - SNIPER_SPOT[0]).abs() + (feet[2] - SNIPER_SPOT[2]).abs() > 1 {
+        if feet[1] > 70 {
+            let _ = skills::dig_down(ctx, 64).await;
+        }
+        ctx.doing = "to the sniper tower's foot".into();
+        let mut opts = crate::ctx::walk_opts();
+        opts.give_up_ticks = Some(400);
+        opts.tolerance = 0.3;
+        match ctx.walk_with(Goal::XZ(SNIPER_SPOT[0], SNIPER_SPOT[2]), opts).await {
+            Err(e) if e.fatal() => return Err(e),
+            Err(e) => {
+                ctx.note_error(&e);
+                return Ok(());
+            }
+            Ok(()) => {}
+        }
+    }
+    ctx.sheltering = true;
+    let result = async {
+        skills::pillar_up(ctx, SNIPER_SPOT[1]).await?;
+        skills::guard_ring(ctx).await?;
+        ctx.say(&format!("on the sniper tower at {:?}", ctx.feet()));
+        for _ in 0..60 {
+            let me = ctx.me();
+            let target = ctx
+                .bot
+                .state()
+                .entities
+                .nearest(&me, |e| short(&e.kind) == "ender_crystal" && ctx.shots.get(&e.runtime_id).is_none_or(|n| *n < 8))
+                .map(|e| e.runtime_id);
+            let Some(c) = target else { break };
+            if ctx.bot.state().player.health < 12.0 {
+                skills::eat(ctx).await?;
+            }
+            *ctx.shots.entry(c).or_insert(0) += 1;
+            ctx.doing = format!("shoot crystals from the tower ({} left)", ctx.bot.state().entities.iter().filter(|e| short(&e.kind) == "ender_crystal").count());
+            nether::shoot(ctx, c).await?;
+            let gone = ctx.bot.state().entities.get(c).is_none();
+            crystal_done(ctx, c, gone);
+            if gone {
+                ctx.shots.insert(c, 99);
+            }
+        }
+        Ok::<(), SkillError>(())
+    }
+    .await;
+    ctx.sheltering = false;
+    if let Err(e) = result {
+        if e.fatal() {
+            return Err(e);
+        }
+        ctx.note_error(&e);
+    }
+    // What is left after the tower (out of its sight) is let be.
+    let left: Vec<u64> = ctx.bot.state().entities.iter().filter(|e| short(&e.kind) == "ender_crystal").map(|e| e.runtime_id).collect();
+    for c in left {
+        ctx.shots.entry(c).and_modify(|n| *n = (*n).max(10)).or_insert(10);
+    }
+    ctx.doing = "down from the sniper tower".into();
+    match skills::dig_down(ctx, 64).await {
+        Err(e) if e.fatal() => Err(e),
+        Err(e) => {
+            ctx.note_error(&e);
+            Ok(())
+        }
+        Ok(()) => Ok(()),
+    }
+}
+
+/// A crystal shot from the ground across the island: from the far side of the fountain, some 60
+/// blocks off, where the line to its upper part clears its pillar's edge; six arrows, then let be.
+async fn far_shots(ctx: &mut Ctx, c: u64) -> SkillResult {
+    let Some(p) = ctx.entity(c).map(|e| e.position.clone()) else { return Ok(()) };
+    let target = [p.x, p.y + nether::aim_height("ender_crystal"), p.z];
+    let feet = ctx.feet();
+    let spot = match ctx.shot_spots.get(&c).copied().filter(|s| clear_from(ctx, *s, target)) {
+        Some(s) => s,
+        None => {
+            let Some(s) = shot_spot(ctx, target, feet) else {
+                ctx.say(&format!("no clear shot at the crystal at {:.0} {:.0} {:.0} from the ground", p.x, p.y, p.z));
+                ctx.shots.insert(c, 10);
+                return Ok(());
+            };
+            ctx.shot_spots.insert(c, s);
+            s
+        }
+    };
+    if feet != spot {
+        ctx.doing = format!("to a clear shot at the crystal at {:.0} {:.0} {:.0} (from {:?})", p.x, p.y, p.z, spot);
+        let mut opts = crate::ctx::walk_opts();
+        opts.give_up_ticks = Some(300);
+        opts.tolerance = 0.3;
+        match ctx.walk_with(Goal::Block(spot), opts).await {
+            Err(e) if e.fatal() => return Err(e),
+            Err(_) => {
+                // Not reached: another spot next time.
+                ctx.shot_spots.remove(&c);
+                *ctx.shots.entry(c).or_insert(0) += 1;
+                return Ok(());
+            }
+            Ok(()) => {}
+        }
+    }
+    let n = {
+        let n = ctx.shots.entry(c).or_insert(0);
+        *n += 1;
+        *n
+    };
+    ctx.doing = format!("shoot a crystal from {:?} (shot {n})", ctx.feet());
+    nether::shoot(ctx, c).await?;
+    // Out of the tracker is destroyed only near enough for it to be still tracked if it stood.
+    let me = ctx.me();
+    let near = ((me.x - p.x).powi(2) + (me.z - p.z).powi(2)).sqrt() < 56.0;
+    let gone = near && ctx.bot.state().entities.get(c).is_none();
+    crystal_done(ctx, c, gone);
+    if gone {
+        ctx.shots.insert(c, 99);
+    }
+    if !gone && n >= 6 {
+        ctx.shots.insert(c, 10);
+    }
+    Ok(())
+}
+
+/// Whether an arrow from standing at `feet` reaches `target` clear of the blocks.
+fn clear_from(ctx: &Ctx, feet: [i32; 3], target: [f32; 3]) -> bool {
+    let eye = [feet[0] as f32 + 0.5, feet[1] as f32 + 1.62, feet[2] as f32 + 0.5];
+    let (dx, dz) = (target[0] - eye[0], target[2] - eye[2]);
+    nether::ballistic(dx.hypot(dz), target[1] - (eye[1] - 0.1)).is_some_and(|(pitch, _)| nether::arc_clear(ctx, eye, target, pitch, 0.9))
+}
+
+/// A cell on the island to shoot `target` from with a clear arc: rings round the pillar 10 to 40
+/// blocks out, off the fountain, the nearest to `from` first among the clear ones.
+fn shot_spot(ctx: &Ctx, target: [f32; 3], from: [i32; 3]) -> Option<[i32; 3]> {
+    let mut best: Option<([i32; 3], i32)> = None;
+    for radius in [12.0f32, 18.0, 24.0, 32.0, 40.0] {
+        for k in 0..24 {
+            let a = k as f32 * std::f32::consts::TAU / 24.0;
+            let (x, z) = ((target[0] + radius * a.cos()).floor() as i32, (target[2] + radius * a.sin()).floor() as i32);
+            if x.abs().max(z.abs()) < 6 {
+                continue;
+            }
+            // The ground: the highest solid block with room above it.
+            let Some(y) = (45..=80).rev().find(|y| skills::solid(ctx, [x, *y, z])) else { continue };
+            let feet = [x, y + 1, z];
+            if !skills::air(ctx, feet) || !skills::air(ctx, [x, y + 2, z]) || !clear_from(ctx, feet, target) {
+                continue;
+            }
+            let d = crate::scan::dist2(feet, from);
+            if best.is_none_or(|(_, b)| d < b) {
+                best = Some((feet, d));
+            }
+        }
+        if best.is_some() {
+            break;
+        }
+    }
+    best.map(|(s, _)| s)
+}
+
+/// Towers beside the pillars for the crystals the ground cannot reach. Off: the knocks up there cost
+/// more deaths than the crystals were worth; the dragon is fought where it lands.
+const CRYSTAL_TOWERS: bool = false;
+/// Crystals shot at all. Off: every way of reaching the tall pillars' crystals cost more deaths than
+/// the dragon's healing from them; it is fought hard each time it lands instead.
+const SHOOT_CRYSTALS: bool = true;
 
 /// One crystal, to the end: two shots from the ground, then from a tower beside its pillar at its
 /// height (the pillar's top hides it from below), held there like a shelter while shooting, then down.
@@ -458,7 +771,12 @@ async fn take_crystal(ctx: &mut Ctx, c: u64) -> SkillResult {
         nether::shoot(ctx, c).await?;
         return Ok(crystal_done(ctx, c, gone(ctx)));
     }
-    let spot = [(p.x - p.x / r * 5.5).floor() as i32, p.y.floor() as i32, (p.z - p.z / r * 5.5).floor() as i32];
+    if !CRYSTAL_TOWERS {
+        // Two from the ground were all it gets: the fight is at the fountain.
+        ctx.shots.insert(c, 10);
+        return Ok(());
+    }
+    let spot = [(p.x - p.x / r * 8.5).floor() as i32, p.y.floor() as i32, (p.z - p.z / r * 8.5).floor() as i32];
     ctx.doing = format!("up a tower to the crystal at {:.0} {:.0} {:.0}", p.x, p.y, p.z);
     if (feet[0] - spot[0]).abs() + (feet[2] - spot[2]).abs() > 1 {
         if feet[1] > 70 {

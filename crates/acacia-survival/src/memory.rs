@@ -33,6 +33,9 @@ pub struct Memory {
     pub fortress: Option<Place>,
     /// The stronghold's end portal frame found.
     pub stronghold: Option<Place>,
+    /// Strongholds whose portal cannot open (frames gone: a cave or another structure through it).
+    #[serde(default)]
+    pub broken_strongholds: Vec<[i32; 3]>,
     pub deaths: Vec<Death>,
     /// Milestones reached, in order.
     pub reached: Vec<String>,

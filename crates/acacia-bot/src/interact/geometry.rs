@@ -32,6 +32,16 @@ const HITBOXES: &[(&str, f32, f32, f32)] = &[
     ("minecraft:llama", 0.9, 1.87, 0.0),
     ("minecraft:strider", 0.9, 1.7, 0.0),
     ("minecraft:camel", 1.7, 2.375, 0.0),
+    // Hostiles a player-sized box misses (Bedrock collision boxes): a click on the dragon's body was
+    // measured to a point in its middle, out of reach from anywhere a player can stand.
+    ("minecraft:ender_dragon", 13.0, 4.0, 0.0),
+    ("minecraft:enderman", 0.6, 2.9, 0.0),
+    ("minecraft:spider", 1.4, 0.9, 0.0),
+    ("minecraft:ghast", 4.02, 4.0, 0.0),
+    ("minecraft:iron_golem", 1.4, 2.9, 0.0),
+    ("minecraft:wither_skeleton", 0.7, 2.01, 0.0),
+    ("minecraft:blaze", 0.5, 1.8, 0.0),
+    ("minecraft:ender_crystal", 2.0, 2.0, 0.0),
 ];
 
 /// Block face, numbered as on the wire.

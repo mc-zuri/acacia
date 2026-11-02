@@ -111,7 +111,7 @@ macro_rules! late_kit {
 
 const NETHER_KIT: &[&str] = late_kit!("give @s obsidian 10", "give @s flint_and_steel", "replaceitem entity @s slot.armor.feet 0 golden_boots");
 const EYES_KIT: &[&str] = late_kit!("give @s blaze_rod 12", "give @s ender_pearl 16", "give @s ender_pearl 8", "replaceitem entity @s slot.armor.feet 0 golden_boots");
-const DRAGON_KIT: &[&str] = late_kit!("clear @s bed", "give @s cobblestone 64", "give @s cobblestone 64", "give @s golden_apple 12", "replaceitem entity @s slot.armor.chest 0 diamond_chestplate", "replaceitem entity @s slot.armor.legs 0 diamond_leggings", "replaceitem entity @s slot.armor.feet 0 diamond_boots", "replaceitem entity @s slot.armor.head 0 carved_pumpkin", "execute in the_end run tp @s 55 100 0", "effect @s slow_falling 90 0", "effect @s resistance 20 4");
+const DRAGON_KIT: &[&str] = late_kit!("clear @s bed", "replaceitem entity @s slot.hotbar 0 diamond_sword", "enchant @s sharpness 5", "give @s cobblestone 64", "give @s cobblestone 64", "give @s golden_apple 12", "replaceitem entity @s slot.armor.chest 0 diamond_chestplate", "replaceitem entity @s slot.armor.legs 0 diamond_leggings", "replaceitem entity @s slot.armor.feet 0 diamond_boots", "replaceitem entity @s slot.armor.head 0 carved_pumpkin", "execute in the_end run tp @s 55 100 0", "effect @s slow_falling 90 0", "effect @s resistance 20 4");
 
 pub fn stage(id: &str) -> Option<&'static Stage> {
     STAGES.iter().find(|s| s.id == id)

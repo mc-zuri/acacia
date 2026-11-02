@@ -191,13 +191,13 @@ async fn recover(ctx: &mut Ctx) -> bool {
         }
     }
     ctx.deaths_seen = ctx.bot.state().player.deaths;
-    let _ = ctx.wait(20).await;
     if !ctx.after_death.is_empty() {
+        // The kit at once (armor first): a respawn among the mobs that killed it gives no time.
         ctx.memory.deaths.push(Death { tick, at, dimension, cause: cause.clone() });
         ctx.say(&format!("died at {} {} {} ({}): {cause}", at[0], at[1], at[2], dimension_name(dimension)));
         for command in ctx.after_death.clone() {
             ctx.bot.client().command(&command);
-            let _ = ctx.bot.wait_ticks(3).await;
+            let _ = ctx.bot.wait_ticks(1).await;
             if command.contains(" in the_end ") {
                 for _ in 0..600 {
                     if ctx.dimension() == 2 && ctx.bot.movement().is_some_and(|m| m.is_started()) {
@@ -209,11 +209,12 @@ async fn recover(ctx: &mut Ctx) -> bool {
                 }
             }
         }
-        let _ = ctx.wait(40).await;
+        let _ = ctx.wait(10).await;
         ctx.say("stage kit given again after the death");
         return !matches!(ctx.alive(), Err(SkillError::Disconnected));
     }
     ctx.memory.deaths.push(Death { tick, at, dimension, cause: cause.clone() });
+    let _ = ctx.wait(20).await;
     let spawn = ctx.feet();
     let far = crate::scan::dist2(spawn, at) as f64;
     let skip = if dimension != ctx.dimension() {

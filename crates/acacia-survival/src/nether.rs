@@ -354,7 +354,10 @@ pub async fn farm(ctx: &mut Ctx, spot: [i32; 3], mobs: &[&str], item: &str, n: u
 }
 
 /// A fully drawn arrow: speed (blocks a tick), gravity and drag per tick.
+// A player's arrow at full draw (the arrow entity's projectile definition): power 3, gravity 0.05, from
+// 0.1 below the eye, with no spread to speak of.
 const ARROW_SPEED: f32 = 3.0;
+const ARROW_DROP: f32 = 0.1;
 const ARROW_GRAVITY: f32 = 0.05;
 const ARROW_DRAG: f32 = 0.99;
 
@@ -387,6 +390,48 @@ pub fn ballistic(d: f32, dh: f32) -> Option<(f32, u32)> {
     best.filter(|(_, miss, _)| *miss < 1.0).map(|(p, _, t)| (p, t))
 }
 
+/// Whether an arrow loosed from `eye` towards `target` at `pitch` flies clear of the blocks until it
+/// is within `reach` of the target (flat): the solved arc stepped tick by tick, each tick's leg in
+/// quarters.
+pub fn arc_clear(ctx: &Ctx, eye: [f32; 3], target: [f32; 3], pitch: f32, reach: f32) -> bool {
+    let (dx, dz) = (target[0] - eye[0], target[2] - eye[2]);
+    let d = dx.hypot(dz).max(0.01);
+    let (ux, uz) = (dx / d, dz / d);
+    let r = pitch.to_radians();
+    let (mut flat, mut y, mut vf, mut vy) = (0.0f32, eye[1] - ARROW_DROP, ARROW_SPEED * r.cos(), ARROW_SPEED * r.sin());
+    for _ in 0..200 {
+        for q in 1..=4 {
+            let f = flat + vf * q as f32 / 4.0;
+            if f >= d - reach {
+                return true;
+            }
+            let h = y + vy * q as f32 / 4.0;
+            let cell = [(eye[0] + ux * f).floor() as i32, h.floor() as i32, (eye[2] + uz * f).floor() as i32];
+            if skills::solid(ctx, cell) {
+                return false;
+            }
+        }
+        flat += vf;
+        y += vy;
+        vf *= ARROW_DRAG;
+        vy = vy * ARROW_DRAG - ARROW_GRAVITY;
+        if vf < 0.01 {
+            return false;
+        }
+    }
+    false
+}
+
+/// Where on an entity an arrow is aimed, above its position: a crystal's upper part (a shot from
+/// below clears its pillar's edge the sooner), the dragon's body.
+pub fn aim_height(kind: &str) -> f32 {
+    match kind {
+        "ender_dragon" => 1.5,
+        "ender_crystal" => 1.7,
+        _ => 1.0,
+    }
+}
+
 /// A cell to stand in by a spawner, in its room: air for the body, solid under, within two blocks of
 /// its height, nearest first.
 fn room_cell(ctx: &Ctx, spawner: [i32; 3]) -> Option<[i32; 3]> {
@@ -415,15 +460,14 @@ pub async fn shoot(ctx: &mut Ctx, target: u64) -> SkillResult {
     for tick in 0..22 {
         let Some(e) = ctx.entity(target) else { break };
         let (p, v) = (e.position.clone(), e.velocity.clone());
-        // Its middle: crystals and the dragon stand on their position.
-        let middle = if short(&e.kind) == "ender_dragon" { 1.5 } else { 1.0 };
+        let middle = aim_height(short(&e.kind));
         let eye = ctx.bot.eye_position();
         let bias = ctx.aim_bias.get(&target).copied().unwrap_or(0.0);
         let mut aim = [p.x, p.y + middle + bias, p.z];
         let mut aimed = None;
         for _ in 0..3 {
             let (dx, dz) = (aim[0] - eye[0], aim[2] - eye[2]);
-            let Some((pitch, t)) = ballistic(dx.hypot(dz), aim[1] - eye[1]) else { break };
+            let Some((pitch, t)) = ballistic(dx.hypot(dz), aim[1] - (eye[1] - ARROW_DROP)) else { break };
             aimed = Some(pitch);
             aim = [p.x + v.x * t as f32, p.y + middle + bias + v.y * t as f32, p.z + v.z * t as f32];
         }
@@ -445,6 +489,7 @@ pub async fn shoot(ctx: &mut Ctx, target: u64) -> SkillResult {
     ctx.bot.release_item();
     let tick = ctx.tick();
     let kind = ctx.entity(target).map_or("gone".to_owned(), |e| short(&e.kind).to_owned());
+    let middle = aim_height(&kind);
     ctx.log.collapsed(tick, "shot", &format!("shot at {kind} ({} arrows left)", count(&ctx.bot, "arrow")));
     // Watch the arrow: how high it passes at the target's distance teaches the next aim.
     let mut arrow: Option<u64> = None;
@@ -471,7 +516,7 @@ pub async fn shoot(ctx: &mut Ctx, target: u64) -> SkillResult {
         }
         let d_arrow = (a.x - eye[0]).hypot(a.z - eye[2]);
         if d_arrow >= d_target - 1.0 {
-            miss = Some(a.y - (t.y + 1.0));
+            miss = Some(a.y - (t.y + middle));
             break;
         }
     }
