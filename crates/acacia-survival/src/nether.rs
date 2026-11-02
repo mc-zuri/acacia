@@ -290,6 +290,17 @@ pub async fn find_fortress(ctx: &mut Ctx) -> SkillResult<[i32; 3]> {
             Err(e) if e.fatal() => return Err(e),
             _ => {}
         }
+        // Stopped well short (lava, cliffs): on by tunnel.
+        let (gx, gz) = (start[0] + dx * reach, start[2] + dz * reach);
+        let here = ctx.feet();
+        let short_by = (((gx - here[0]).pow(2) + (gz - here[2]).pow(2)) as f32).sqrt();
+        if short_by > 64.0 {
+            match skills::tunnel_toward(ctx, gx, gz, 160).await {
+                Err(e) if e.fatal() => return Err(e),
+                Err(e) => ctx.note_error(&e),
+                Ok(n) => ctx.say(&format!("tunnelled {n} blocks towards {gx} {gz} (the walk stopped {short_by:.0} short)")),
+            }
+        }
     }
     Err(SkillError::NotFound("no fortress found".into()))
 }

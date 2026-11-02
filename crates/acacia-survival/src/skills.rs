@@ -1120,3 +1120,47 @@ pub async fn enchant_gear(ctx: &mut Ctx) -> SkillResult {
     ctx.say(&format!("enchanted: {}; worn: {}", if done.is_empty() { "nothing".into() } else { done.join(", ") }, gear_line(ctx)));
     Ok(())
 }
+
+/// A tunnel two high from here straight towards (x, z), at most `max` blocks of it: the way through
+/// ground a walk cannot cross (the nether's lava seas and cliffs). Lava beside a cell is sealed
+/// with a block before the cell is opened; a fall is filled. Returns how far it got.
+pub async fn tunnel_toward(ctx: &mut Ctx, x: i32, z: i32, max: i32) -> SkillResult<i32> {
+    let start = ctx.feet();
+    let (dx, dz) = ((x - start[0]) as f32, (z - start[2]) as f32);
+    let len = dx.hypot(dz).max(1.0);
+    let (ux, uz) = (dx / len, dz / len);
+    let y = start[1];
+    let lava = |ctx: &Ctx, p: [i32; 3]| ctx.bot.block_name(p).is_some_and(|b| b.contains("lava"));
+    let mut done = 0;
+    for i in 1..=max.min(len as i32) {
+        ctx.alive()?;
+        let cell = [start[0] + (ux * i as f32).round() as i32, y, start[2] + (uz * i as f32).round() as i32];
+        ctx.doing = format!("tunnel towards {x} {z} ({i}/{max})");
+        for c in [cell, [cell[0], y + 1, cell[2]]] {
+            // Its sides and top first: no lava let in.
+            for n in [[c[0] + 1, c[1], c[2]], [c[0] - 1, c[1], c[2]], [c[0], c[1], c[2] + 1], [c[0], c[1], c[2] - 1], [c[0], c[1] + 1, c[2]]] {
+                if lava(ctx, n) {
+                    let _ = fill(ctx, n).await;
+                }
+            }
+            if solid(ctx, c) {
+                dig(ctx, c).await?;
+            } else if lava(ctx, c) {
+                let _ = fill(ctx, c).await;
+                dig(ctx, c).await?;
+            }
+        }
+        let floor = [cell[0], y - 1, cell[2]];
+        if !solid(ctx, floor) {
+            let _ = fill(ctx, floor).await;
+        }
+        let mut opts = crate::ctx::walk_opts();
+        opts.give_up_ticks = Some(100);
+        match ctx.walk_with(Goal::Block(cell), opts).await {
+            Err(e) if e.fatal() => return Err(e),
+            Err(_) => break,
+            Ok(()) => done = i,
+        }
+    }
+    Ok(done)
+}
