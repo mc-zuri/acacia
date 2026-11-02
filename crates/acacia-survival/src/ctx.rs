@@ -160,7 +160,7 @@ pub struct Ctx {
     /// A learnt correction across the line of the shot, per target.
     pub aim_side: HashMap<u64, f32>,
     /// Caged crystals (their block) a tower has been put up beside already.
-    pub uncaged: std::collections::HashSet<[i32; 3]>,
+    pub uncaged: Vec<[i32; 3]>,
     /// The dragon died in this run.
     pub dragon_killed: bool,
     /// The server's last death message for the player (`death.attack.zombie`).
@@ -213,7 +213,7 @@ impl Ctx {
             lob: Default::default(),
             last_miss: None,
             aim_side: HashMap::new(),
-            uncaged: Default::default(),
+            uncaged: Vec::new(),
             after_death: Vec::new(),
             heartbeat: wall_watchdog(&log_name),
             last_status: 0,

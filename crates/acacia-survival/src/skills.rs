@@ -464,15 +464,50 @@ pub async fn dig_down(ctx: &mut Ctx, to_y: i32) -> SkillResult {
 
 /// Walks a stretch in a direction it has not tried lately.
 pub async fn explore(ctx: &mut Ctx) -> SkillResult {
-    let feet = ctx.feet();
+    let start = ctx.feet();
     let turn = (ctx.tick() / 7 + u64::from(ctx.memory.deaths.len() as u32)) % 8;
-    let angle = turn as f32 * std::f32::consts::FRAC_PI_4;
-    let (x, z) = (feet[0] + (angle.cos() * 48.0) as i32, feet[2] + (angle.sin() * 48.0) as i32);
-    ctx.doing = format!("explore towards {x} {z}");
-    match ctx.walk(Goal::XZ(x, z)).await {
-        Err(e) if e.fatal() => Err(e),
-        _ => Ok(()),
+    // Each way round in turn until one gets somewhere (a walk refused at once is no exploring).
+    for k in 0..8u64 {
+        let angle = ((turn + k * 3) % 8) as f32 * std::f32::consts::FRAC_PI_4;
+        let (x, z) = (start[0] + (angle.cos() * 48.0) as i32, start[2] + (angle.sin() * 48.0) as i32);
+        ctx.doing = format!("explore towards {x} {z}");
+        let mut opts = crate::ctx::walk_opts();
+        opts.give_up_ticks = Some(600);
+        match ctx.walk_with(Goal::XZ(x, z), opts).await {
+            Err(e) if e.fatal() => return Err(e),
+            _ => {}
+        }
+        if crate::scan::dist2(ctx.feet(), start) >= 12 * 12 {
+            return Ok(());
+        }
     }
+    // Nowhere to walk to (shut in underground): a tunnel two high straight on, the way a miner
+    // strips a level for its ore.
+    let angle = turn as f32 * std::f32::consts::FRAC_PI_4;
+    let (dx, dz) = (angle.cos().round() as i32, angle.sin().round() as i32);
+    let (dx, dz) = if (dx, dz) == (0, 0) { (1, 0) } else { (dx, dz) };
+    ctx.say(&format!("explore: no way on from {} {} {}; a tunnel towards {dx} {dz}", start[0], start[1], start[2]));
+    for i in 1..=24 {
+        let feet = ctx.feet();
+        let next = [start[0] + dx * i, feet[1], start[2] + dz * i];
+        ctx.doing = format!("tunnel on at {} {} {}", next[0], next[1], next[2]);
+        for cell in [next, [next[0], next[1] + 1, next[2]]] {
+            if solid(ctx, cell) {
+                dig(ctx, cell).await?;
+            }
+        }
+        if !solid(ctx, [next[0], next[1] - 1, next[2]]) {
+            let _ = fill(ctx, [next[0], next[1] - 1, next[2]]).await;
+        }
+        let mut opts = crate::ctx::walk_opts();
+        opts.give_up_ticks = Some(100);
+        match ctx.walk_with(Goal::Block(next), opts).await {
+            Err(e) if e.fatal() => return Err(e),
+            Err(_) => break,
+            Ok(()) => {}
+        }
+    }
+    Ok(())
 }
 
 /// A station block (`crafting_table`, `furnace`) at hand: one known near, else one made and placed.

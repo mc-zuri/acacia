@@ -669,14 +669,30 @@ async fn far_shots(ctx: &mut Ctx, c: u64) -> SkillResult {
     // In an iron cage: no arrow gets in (a lob meets its roof, a flat shot its sides). Once, up a
     // tower beside it to break the bars; then shot as any other.
     let cell = [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32];
-    if caged(ctx, [p.x, p.y, p.z]) && !ctx.uncaged.contains(&cell) {
-        ctx.uncaged.insert(cell);
+    let tries = ctx.uncaged.iter().filter(|c| **c == cell).count();
+    if caged(ctx, [p.x, p.y, p.z]) && tries < 3 {
+        // Up a tower only while the dragon is not about to knock the player off it: perched on the
+        // fountain, or far off.
+        let me = ctx.me();
+        let calm = ctx.bot.state().entities.nearest(&me, |e| short(&e.kind) == "ender_dragon").is_none_or(|d| {
+            let perched = d.position.y < 75.0 && d.position.x.hypot(d.position.z) < 12.0;
+            perched || d.distance_sq(&me) > 40.0 * 40.0
+        });
+        if !calm {
+            ctx.wait(20).await?;
+            return Ok(());
+        }
+        ctx.uncaged.push(cell);
         ctx.say(&format!("the crystal at {:.0} {:.0} {:.0} is caged: up beside it to break the bars", p.x, p.y, p.z));
         match uncage(ctx, [p.x, p.y, p.z]).await {
             Err(e) if e.fatal() => return Err(e),
             Err(e) => ctx.say(&format!("the cage stays: {e}")),
             Ok(n) => ctx.say(&format!("{n} bars broken round the crystal at {:.0} {:.0} {:.0}", p.x, p.y, p.z)),
         }
+        return Ok(());
+    }
+    if caged(ctx, [p.x, p.y, p.z]) {
+        ctx.shots.insert(c, 10);
         return Ok(());
     }
     let feet = ctx.feet();
