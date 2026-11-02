@@ -27,6 +27,8 @@ pub struct Memory {
     /// The overworld side and the nether side of its portal.
     pub portal: Option<Place>,
     pub nether_portal: Option<Place>,
+    /// Where a portal frame was begun (its lower corner), to finish it rather than start anew.
+    pub portal_site: Option<Place>,
     /// The nether fortress found.
     pub fortress: Option<Place>,
     /// The stronghold's end portal frame found.

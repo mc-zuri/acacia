@@ -2,6 +2,7 @@
 //! plays on.
 
 pub mod ctx;
+pub mod end;
 pub mod knowledge;
 pub mod memory;
 pub mod nether;

@@ -137,6 +137,13 @@ pub struct Ctx {
     pub errors: Vec<(u64, String)>,
     /// Ticks spent on the current milestone's work, for the watchdog.
     pub progress: crate::watchdog::Watchdog,
+    /// The last housekeeping (wall time, tick, what it was doing), for the wall-clock watchdog.
+    heartbeat: std::sync::Arc<std::sync::Mutex<(Instant, u64, String)>>,
+    /// Commands that put the player back where its stage starts after a death (the dragon stage's
+    /// way back into the End).
+    pub after_death: Vec<String>,
+    /// The dragon died in this run.
+    pub dragon_killed: bool,
     /// The server's last death message for the player (`death.attack.zombie`).
     pub death_message: Option<String>,
     /// In a shelter waiting for the day (no night interruptions meanwhile).
@@ -158,6 +165,7 @@ const FIGHT_RANGE: f32 = 4.0;
 impl Ctx {
     pub fn new(bot: Bot, log: Log, memory: Memory) -> Self {
         let deaths_seen = bot.state().player.deaths;
+        let log_name = log.name.clone();
         Self {
             bot,
             log,
@@ -171,6 +179,9 @@ impl Ctx {
             last_alive: ([0, 0, 0], 0),
             sheltering: false,
             death_message: None,
+            dragon_killed: false,
+            after_death: Vec::new(),
+            heartbeat: wall_watchdog(&log_name),
             last_status: 0,
             status_timing: Default::default(),
             status_ticks: 0,
@@ -215,10 +226,16 @@ impl Ctx {
         (12_800..23_200).contains(&self.time_of_day())
     }
 
+    /// Full iron armor or better worn: the night's mobs are no reason to stop.
+    pub fn armored(&self) -> bool {
+        let inv = &self.bot.state().inventory;
+        (0..4).all(|i| inv.armor.get(i).and_then(|s| self.bot.state().item_name(s)).and_then(crate::knowledge::armor).is_some_and(|(_, t)| t >= crate::knowledge::IRON))
+    }
+
     /// `Err(Interrupted)` when the night has come and the player is out under it (not sheltered,
     /// not deep underground), so the work stops for a shelter.
     pub fn night_check(&self) -> SkillResult {
-        if self.sheltering || self.dimension() != 0 || !self.is_night() {
+        if self.sheltering || self.dimension() != 0 || !self.is_night() || self.armored() {
             return Ok(());
         }
         let feet = self.feet();
@@ -279,6 +296,9 @@ impl Ctx {
 
     pub fn housekeeping(&mut self) {
         let tick = self.tick();
+        if let Ok(mut beat) = self.heartbeat.lock() {
+            *beat = (Instant::now(), tick, self.doing.clone());
+        }
         if self.bot.state().player.alive {
             self.last_alive = (self.feet(), self.dimension());
         }
@@ -364,7 +384,22 @@ impl Ctx {
     pub async fn walk_with(&mut self, goal: Goal, opts: GotoOpts) -> SkillResult {
         let mut nav = Navigator::new(goal.clone(), opts.clone());
         let mut fights = 0;
+        // Progress: the nearest it has come, and when; a walk that gets no nearer for long gives up.
+        let (mut best, mut best_at) = (goal_distance(&goal, self.feet()), self.tick());
         loop {
+            let now = self.tick();
+            let d = goal_distance(&goal, self.feet());
+            if d + 1.5 < best {
+                (best, best_at) = (d, now);
+            } else if now - best_at > NO_NEARER_TICKS {
+                self.bot.stop_pathing();
+                return Err(SkillError::NoPath(format!("{goal:?}: no nearer than {best:.0} for {NO_NEARER_TICKS} ticks")));
+            }
+            if now % 40 == 0 && self.bot.state().player.hunger < 14.0 && self.threat().is_none() {
+                self.bot.stop_pathing();
+                crate::skills::eat(self).await?;
+                nav = Navigator::new(goal.clone(), opts.clone());
+            }
             self.alive()?;
             self.night_check()?;
             if self.short_of_air() {
@@ -428,7 +463,7 @@ impl Ctx {
                 }
                 return Ok(());
             }
-            match self.bot.attack(target).await {
+            match crate::ctx::bounded(self.bot.attack(target)).await {
                 Ok(()) => self.step().await?,
                 Err(ActionError::Disconnected) => return Err(SkillError::Disconnected),
                 Err(_) => {
@@ -480,11 +515,65 @@ impl Ctx {
     }
 }
 
+/// The wall time one bot action may take: past it the action counts as timed out, so nothing
+/// waits forever on an answer that will not come.
+const ACT_WALL: std::time::Duration = std::time::Duration::from_secs(60);
+
+pub async fn bounded<T>(action: impl std::future::Future<Output = Result<T, ActionError>>) -> Result<T, ActionError> {
+    tokio::time::timeout(ACT_WALL, action).await.unwrap_or_else(|_| {
+        tracing::warn!("a bot action took over {} s of wall time", ACT_WALL.as_secs());
+        Err(ActionError::Timeout)
+    })
+}
+
+/// Ticks a walk may go without getting nearer to its goal.
+const NO_NEARER_TICKS: u64 = 1500;
+
+/// How far a position is from a goal (blocks).
+pub fn goal_distance(goal: &Goal, p: [i32; 3]) -> f32 {
+    let d = |q: &[i32; 3]| (((p[0] - q[0]).pow(2) + (p[1] - q[1]).pow(2) + (p[2] - q[2]).pow(2)) as f32).sqrt();
+    match goal {
+        Goal::Block(q) => d(q),
+        Goal::Near(q, r) => (d(q) - r).max(0.0),
+        Goal::XZ(x, z) => (((p[0] - x).pow(2) + (p[2] - z).pow(2)) as f32).sqrt(),
+        Goal::Y(y) => (p[1] - y).abs() as f32,
+        Goal::Or(goals) => goals.iter().map(|g| goal_distance(g, p)).fold(f32::MAX, f32::min),
+        Goal::Away(q, r) => (r - d(q)).max(0.0),
+    }
+}
+
+/// A thread that says so when the play loop has been quiet for a minute of wall time (a wait
+/// that never ends inside an action).
+fn wall_watchdog(name: &str) -> std::sync::Arc<std::sync::Mutex<(Instant, u64, String)>> {
+    let beat = std::sync::Arc::new(std::sync::Mutex::new((Instant::now(), 0, String::new())));
+    let (weak, name) = (std::sync::Arc::downgrade(&beat), name.to_owned());
+    std::thread::spawn(move || {
+        let mut reported = 0u64;
+        while let Some(beat) = weak.upgrade() {
+            let (at, tick, doing) = beat.lock().map(|b| b.clone()).unwrap_or((Instant::now(), 0, String::new()));
+            drop(beat);
+            let quiet = at.elapsed().as_secs();
+            if quiet >= 60 && quiet / 60 > reported {
+                reported = quiet / 60;
+                println!("[{name}] t{tick} wall stall: the play loop has been quiet for {quiet} s; doing {doing}");
+            } else if quiet < 60 {
+                reported = 0;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
+    });
+    beat
+}
+
 /// Walking that digs and bridges with what the bag has.
 pub fn walk_opts() -> GotoOpts {
     let mut opts = GotoOpts::default();
     opts.search.allow_dig = true;
     opts.search.allow_bridge = true;
+    // A search that cannot find a way gives up soon: it holds the gated ticks while it runs.
+    opts.search.budget = std::time::Duration::from_millis(500);
+    // Still water is crossed by boat when the bag has one.
+    opts.search.boats = true;
     opts.give_up_ticks = Some(400);
     opts
 }

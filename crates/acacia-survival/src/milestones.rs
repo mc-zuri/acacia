@@ -21,14 +21,68 @@ pub struct Milestone {
 /// Food points the food milestone banks.
 pub const FOOD_POINTS: u32 = 40;
 
-pub static MILESTONES: [Milestone; 6] = [
+pub static MILESTONES: [Milestone; 9] = [
     Milestone { id: "wood", title: "a wooden pickaxe and a crafting table", done: wood_done, work: |c| Box::pin(wood(c)) },
     Milestone { id: "stone", title: "stone pickaxe, sword, axe and shovel, and a furnace", done: stone_done, work: |c| Box::pin(stone(c)) },
     Milestone { id: "food", title: "40 food points in the bag", done: food_done, work: |c| Box::pin(food(c)) },
     Milestone { id: "bed", title: "a bed to sleep the nights through", done: bed_done, work: |c| Box::pin(bed(c)) },
     Milestone { id: "iron", title: "iron pickaxe and sword, full iron armor, a shield, a bucket", done: iron_done, work: |c| Box::pin(iron(c)) },
     Milestone { id: "diamonds", title: "a diamond pickaxe and sword", done: diamonds_done, work: |c| Box::pin(diamonds(c)) },
+    Milestone { id: "nether", title: "blaze rods and ender pearls for 12 eyes of ender", done: nether_done, work: |c| Box::pin(nether(c)) },
+    Milestone { id: "eyes", title: "the stronghold's end portal opened, and through it", done: eyes_done, work: |c| Box::pin(eyes(c)) },
+    Milestone { id: "end", title: "the ender dragon killed", done: end_done, work: |c| Box::pin(end(c)) },
 ];
+
+/// Eyes of ender the bag can make: eyes, plus pearls matched with powder (two a rod).
+pub fn eyes_possible(ctx: &Ctx) -> u32 {
+    let powder = count(&ctx.bot, "blaze_powder") + 2 * count(&ctx.bot, "blaze_rod");
+    count(&ctx.bot, "ender_eye") + count(&ctx.bot, "ender_pearl").min(powder)
+}
+
+fn nether_done(ctx: &Ctx) -> bool {
+    eyes_possible(ctx) >= crate::end::EYES || ctx.dimension() == crate::nether::END
+}
+
+async fn nether(ctx: &mut Ctx) -> SkillResult {
+    // Rods: eight make sixteen powder.
+    let rods = crate::end::EYES.div_ceil(2).saturating_sub(count(&ctx.bot, "blaze_rod") + count(&ctx.bot, "blaze_powder") / 2);
+    if rods > 0 {
+        crate::nether::blaze_rods(ctx, rods).await?;
+    }
+    let pearls = crate::end::EYES.saturating_sub(count(&ctx.bot, "ender_pearl") + count(&ctx.bot, "ender_eye"));
+    if pearls > 0 {
+        // Endermen walk the Nether's forests and the overworld's nights.
+        match crate::nether::ender_pearls(ctx, pearls).await {
+            Err(e) if e.fatal() => return Err(e),
+            Err(_) => {
+                crate::nether::to_overworld(ctx).await?;
+                crate::nether::ender_pearls(ctx, pearls).await?;
+            }
+            Ok(()) => {}
+        }
+    }
+    Ok(())
+}
+
+fn eyes_done(ctx: &Ctx) -> bool {
+    ctx.dimension() == crate::nether::END || ctx.memory.reached("end")
+}
+
+async fn eyes(ctx: &mut Ctx) -> SkillResult {
+    let have = count(&ctx.bot, "ender_eye");
+    if have < crate::end::EYES {
+        crate::end::make_eyes(ctx, crate::end::EYES.min(eyes_possible(ctx))).await?;
+    }
+    crate::end::to_end(ctx).await
+}
+
+fn end_done(ctx: &Ctx) -> bool {
+    crate::end::dragon_dead(ctx)
+}
+
+async fn end(ctx: &mut Ctx) -> SkillResult {
+    crate::end::fight_dragon(ctx).await
+}
 
 pub fn milestone(id: &str) -> Option<&'static Milestone> {
     MILESTONES.iter().find(|m| m.id == id)

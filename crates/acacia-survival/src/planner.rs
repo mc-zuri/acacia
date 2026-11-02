@@ -152,9 +152,21 @@ async fn step_for(ctx: &mut Ctx, need: &Need, missing: u32, depth: u32) -> Skill
     if short(&item).ends_with("_planks") {
         return planks(ctx, Some(&item), missing, depth).await;
     }
+    match short(&item) {
+        "water_bucket" => {
+            obtain_need(ctx, Need::Item("minecraft:bucket".into()), 1, depth + 1).await?;
+            return crate::nether::fill_bucket(ctx).await;
+        }
+        "obsidian" if ctx.scan.nearest(ctx.feet(), 96, |b| short(b) == "obsidian", |p| ctx.avoided(p)).is_empty() => {
+            tool_for(ctx, knowledge::DIAMOND, "pickaxe", depth).await?;
+            obtain_need(ctx, Need::Item("minecraft:water_bucket".into()), 1, depth + 1).await?;
+            return crate::nether::cast_obsidian(ctx).await;
+        }
+        _ => {}
+    }
     if let Some(source) = mine_source(&item) {
         tool_for(ctx, source.tier, source.tool, depth).await?;
-        return skills::mine(ctx, &source, missing).await;
+        return skills::mine_for(ctx, &source, missing, Some(&item)).await;
     }
     if let Some(input) = smelt_source(&item) {
         let input = if short(&item) == "charcoal" { any_log(&ctx.bot).unwrap_or_else(|| input.to_owned()) } else { input.to_owned() };

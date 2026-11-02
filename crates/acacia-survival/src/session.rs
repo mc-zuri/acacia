@@ -89,7 +89,7 @@ pub async fn run(options: SessionOptions) -> SessionResult {
 async fn play(server: &mut Instance, options: &SessionOptions, name: &str, dir: PathBuf, result: &mut SessionResult) -> Result<(), String> {
     let mut log = Log::new(name, dir.clone());
     log.line(0, &format!("seed {}, stage {}, until {}, {} difficulty, server {}", options.seed, options.stage.id, options.until, options.difficulty, server.address()));
-    let builder = Client::builder(server.address()).offline("Survivor").chunk_radius(8);
+    let builder = Client::builder(server.address()).offline("Survivor").chunk_radius(6);
     let config = BotConfig {
         physics: true,
         lockstep: true,
@@ -114,6 +114,9 @@ async fn play(server: &mut Instance, options: &SessionOptions, name: &str, dir: 
     bot.wait_ticks(20).await.map_err(|e| e.to_string())?;
     let memory = Memory { reached: options.stage.reached.iter().map(|s| s.to_string()).collect(), ..Memory::default() };
     let mut ctx = Ctx::new(bot, log, memory);
+    if options.stage.kit.iter().any(|c| c.contains("in the_end")) {
+        ctx.after_death = options.stage.kit.iter().map(|c| c.to_string()).collect();
+    }
     ctx.scan.poll(&ctx.bot);
     if !options.stage.kit.is_empty() {
         let line = format!("kit: {}", crate::milestones::stock(&ctx));

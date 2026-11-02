@@ -159,6 +159,7 @@ pub fn mob_source(item: &str) -> Option<&'static [&'static str]> {
         "bone" | "arrow" => &["minecraft:skeleton"],
         "ender_pearl" => &["minecraft:enderman"],
         "blaze_rod" => &["minecraft:blaze"],
+        "ghast_tear" => &["minecraft:ghast"],
         _ => return None,
     })
 }
@@ -192,7 +193,7 @@ pub fn is_hostile(kind: &str) -> bool {
         "zombie" | "husk" | "drowned" | "zombie_villager" | "skeleton" | "stray" | "bogged" | "spider" | "cave_spider" | "creeper"
             | "witch" | "slime" | "phantom" | "pillager" | "vindicator" | "silverfish" | "blaze" | "wither_skeleton" | "magma_cube"
             | "ghast" | "hoglin" | "piglin_brute" | "zoglin" | "endermite" | "guardian" | "breeze" | "shulker" | "ravager" | "evoker"
-            | "vex"
+            | "vex" | "enderman"
     )
 }
 

@@ -59,7 +59,7 @@ impl ServerOptions {
             .map(PathBuf::from)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "set ACACIA_LOCKSTEP_BDS to a BDS folder with the lockstep plugin"))?;
         let work = std::env::var_os("ACACIA_SURVIVAL_WORK").map_or_else(|| PathBuf::from("target/survival"), PathBuf::from);
-        Ok(Self { template, work, name: name.to_owned(), seed, difficulty: "normal".into(), level_type: "DEFAULT".into(), view_distance: 10, lockstep: true })
+        Ok(Self { template, work, name: name.to_owned(), seed, difficulty: "normal".into(), level_type: "DEFAULT".into(), view_distance: 6, lockstep: true })
     }
 }
 

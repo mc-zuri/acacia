@@ -186,6 +186,17 @@ async fn recover(ctx: &mut Ctx) -> bool {
     }
     ctx.deaths_seen = ctx.bot.state().player.deaths;
     let _ = ctx.wait(20).await;
+    if !ctx.after_death.is_empty() {
+        ctx.memory.deaths.push(Death { tick, at, dimension, cause: cause.clone() });
+        ctx.say(&format!("died at {} {} {} ({}): {cause}", at[0], at[1], at[2], dimension_name(dimension)));
+        for command in ctx.after_death.clone() {
+            ctx.bot.client().command(&command);
+            let _ = ctx.wait(3).await;
+        }
+        let _ = ctx.wait(40).await;
+        ctx.say("stage kit given again after the death");
+        return !matches!(ctx.alive(), Err(SkillError::Disconnected));
+    }
     ctx.memory.deaths.push(Death { tick, at, dimension, cause: cause.clone() });
     let spawn = ctx.feet();
     let far = crate::scan::dist2(spawn, at) as f64;

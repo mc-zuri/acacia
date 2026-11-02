@@ -19,8 +19,18 @@ const PORTAL_TICKS: u32 = 600;
 
 /// Places `item` into `cell`, clicking any solid neighbour, walking closer if it is out of reach.
 pub async fn place_at(ctx: &mut Ctx, item: &str, cell: [i32; 3]) -> SkillResult {
+    place_from(ctx, item, cell, None).await
+}
+
+/// [`place_at`] walking to `stand` (when given) rather than anywhere near the cell.
+pub async fn place_from(ctx: &mut Ctx, item: &str, cell: [i32; 3], stand: Option<[i32; 3]>) -> SkillResult {
     if ctx.bot.block_name(cell).is_some_and(|b| b == id(item)) {
         return Ok(());
+    }
+    // Snow, grass and flowers fill the cell without being solid: off first.
+    if !air(ctx, cell) && !solid(ctx, cell) && ctx.bot.block_state(cell).is_some_and(|s| !s.is_liquid()) {
+        let _ = crate::ctx::bounded(ctx.bot.break_block(cell)).await;
+        ctx.wait(2).await?;
     }
     for round in 0..3 {
         hold(ctx, item).await?;
@@ -30,10 +40,16 @@ pub async fn place_at(ctx: &mut Ctx, item: &str, cell: [i32; 3]) -> SkillResult 
             if !solid(ctx, against) || ctx.bot.block_state(against).is_some_and(acacia_bot::interact::is_interactive) {
                 continue;
             }
-            if ctx.bot.place_block(against, face).await.is_ok() {
-                ctx.wait(2).await?;
-                if ctx.bot.block_name(cell).is_some_and(|b| b == id(item)) {
-                    return Ok(());
+            match crate::ctx::bounded(ctx.bot.place_block(against, face)).await {
+                Ok(()) => {
+                    ctx.wait(2).await?;
+                    if ctx.bot.block_name(cell).is_some_and(|b| b == id(item)) {
+                        return Ok(());
+                    }
+                }
+                Err(e) => {
+                    let e = SkillError::Failed(format!("place {} at {cell:?} against {against:?}: {e}", short(item)));
+                    ctx.note_error(&e);
                 }
             }
         }
@@ -41,7 +57,8 @@ pub async fn place_at(ctx: &mut Ctx, item: &str, cell: [i32; 3]) -> SkillResult 
             let mut opts = crate::ctx::walk_opts();
             opts.give_up_ticks = Some(200);
             // Close, but not in the cell.
-            match ctx.walk_with(Goal::Near(cell, 2.5), opts).await {
+            let goal = stand.map_or(Goal::Near(cell, 2.5), |s| Goal::Block(s));
+            match ctx.walk_with(goal, opts).await {
                 Err(e) if e.fatal() => return Err(e),
                 _ => {}
             }
@@ -60,14 +77,51 @@ fn frame(o: [i32; 3]) -> (Vec<[i32; 3]>, Vec<[i32; 3]>, Vec<[i32; 3]>) {
     (obsidian, corners, inside)
 }
 
+/// A spot for a portal frame near the player: four solid blocks to stand it on, no liquid in the
+/// way, and as little to dig as can be.
+fn portal_site(ctx: &Ctx) -> Option<[i32; 3]> {
+    let feet = ctx.feet();
+    let mut best: Option<([i32; 3], i32)> = None;
+    for dx in -8..=8 {
+        for dz in -8..=8 {
+            for dy in -3..=3 {
+                let o = [feet[0] + dx, feet[1] + dy, feet[2] + dz];
+                if (0..4).any(|i| !solid(ctx, [o[0] + i, o[1] - 1, o[2]])) {
+                    continue;
+                }
+                let cells: Vec<[i32; 3]> = (0..4).flat_map(|i| (0..5).map(move |j| [o[0] + i, o[1] + j, o[2]])).chain((0..4).flat_map(|i| (0..5).map(move |j| [o[0] + i, o[1] + j, o[2] - 1]))).collect();
+                if cells.iter().any(|c| ctx.bot.block_state(*c).is_none_or(|s| s.is_liquid())) {
+                    continue;
+                }
+                // Solid blocks in the frame's plane are dug; the player's own column is in the way.
+                let dig = cells.iter().filter(|c| solid(ctx, **c)).count() as i32;
+                let inside_player = (0..4).any(|i| [o[0] + i, o[2]] == [feet[0], feet[2]]);
+                let stand_ok = solid(ctx, [o[0] + 1, o[1] - 1, o[2] - 2]);
+                let open_sky = (5..20).all(|j| ctx.bot.block_state([o[0] + 1, o[1] + j, o[2]]).is_none_or(|s| s.is_air()));
+                let cost = dig * 4 + crate::scan::dist2(o, feet) + if inside_player { 50 } else { 0 } + if stand_ok { 0 } else { 40 } + if open_sky { 0 } else { 200 };
+                if best.is_none_or(|(_, b)| cost < b) {
+                    best = Some((o, cost));
+                }
+            }
+        }
+    }
+    best.map(|(o, _)| o)
+}
+
 /// Builds a portal frame beside the player (ten obsidian, corners of any block) and lights it.
 /// Returns a cell inside it.
 pub async fn build_portal(ctx: &mut Ctx) -> SkillResult<[i32; 3]> {
-    planner::obtain(ctx, "obsidian", 10).await?;
-    planner::obtain(ctx, "flint_and_steel", 1).await?;
-    let feet = ctx.feet();
-    let o = [feet[0] - 1, feet[1], feet[2] + 2];
+    let dimension = ctx.dimension();
+    let begun = ctx.memory.portal_site.filter(|p| p.dimension == dimension && crate::scan::dist2(p.at, ctx.feet()) < 48 * 48).map(|p| p.at);
+    let o = match begun {
+        Some(o) => o,
+        None => portal_site(ctx).ok_or_else(|| SkillError::NotFound("no flat ground for a portal near".into()))?,
+    };
+    ctx.memory.portal_site = Some(Place { at: o, dimension });
     let (obsidian, corners, inside) = frame(o);
+    let placed = obsidian.iter().filter(|c| ctx.bot.block_name(**c).is_some_and(|b| short(b) == "obsidian")).count() as u32;
+    planner::obtain(ctx, "obsidian", 10 - placed).await?;
+    planner::obtain(ctx, "flint_and_steel", 1).await?;
     ctx.doing = format!("build a portal at {} {} {}", o[0], o[1], o[2]);
     // The ground under it, and nothing in the way.
     for dx in 0..4 {
@@ -76,32 +130,62 @@ pub async fn build_portal(ctx: &mut Ctx) -> SkillResult<[i32; 3]> {
             skills::fill(ctx, below).await?;
         }
     }
-    for cell in obsidian.iter().chain(&corners).chain(&inside) {
-        if solid(ctx, *cell) || !air(ctx, *cell) {
+    let front: Vec<[i32; 3]> = (0..4).flat_map(|i| (0..5).map(move |j| [o[0] + i, o[1] + j, o[2] - 1])).collect();
+    let stand = [o[0] + 1, o[1], o[2] - 2];
+    for cell in obsidian.iter().chain(&corners).chain(&inside).chain(&front).chain([stand, [stand[0], stand[1] + 1, stand[2]]].iter()) {
+        let frame_block = ctx.bot.block_name(*cell).is_some_and(|b| short(b) == "obsidian") && obsidian.contains(cell);
+        if !frame_block && (solid(ctx, *cell) || !air(ctx, *cell)) {
             let _ = dig(ctx, *cell).await;
         }
     }
+    if !solid(ctx, [stand[0], stand[1] - 1, stand[2]]) {
+        let _ = skills::fill(ctx, [stand[0], stand[1] - 1, stand[2]]).await;
+    }
+    // Build from in front of it, out of its plane.
+    match ctx.walk(Goal::Block(stand)).await {
+        Err(e) if e.fatal() => return Err(e),
+        _ => {}
+    }
     let block = ["cobblestone", "cobbled_deepslate", "dirt", "netherrack"].iter().map(|b| id(b)).find(|b| count(&ctx.bot, b) > 0).ok_or_else(|| SkillError::NotFound("no blocks for the portal's corners".into()))?;
     // Bottom corners, then the sides upwards, then the top corners and the top.
-    for cell in [corners[0], corners[1]] {
-        place_at(ctx, &block, cell).await?;
+    // Layer by layer, each from a stand a block below it (the eye must see the top of the block
+    // under the cell): the stand rises on a pillar in front of the frame.
+    let mut cells: Vec<([i32; 3], String)> = Vec::new();
+    for layer in 0..5 {
+        for c in corners.iter().filter(|c| c[1] - o[1] == layer) {
+            cells.push((*c, block.clone()));
+        }
+        for c in obsidian.iter().filter(|c| c[1] - o[1] == layer) {
+            cells.push((*c, "minecraft:obsidian".into()));
+        }
     }
-    for cell in &obsidian[..8] {
-        place_at(ctx, "obsidian", *cell).await?;
+    for (cell, item) in cells {
+        let rise = (cell[1] - o[1] - 1).max(0);
+        let from = [stand[0], stand[1] + rise, stand[2]];
+        if crate::scan::dist2(ctx.feet(), from) > 0 {
+            let mut opts = crate::ctx::walk_opts();
+            opts.give_up_ticks = Some(300);
+            match ctx.walk_with(Goal::Block(from), opts).await {
+                Err(e) if e.fatal() => return Err(e),
+                Err(e) => ctx.note_error(&e),
+                Ok(()) => {}
+            }
+        }
+        place_from(ctx, &item, cell, Some(from)).await?;
     }
-    for cell in [corners[2], corners[3]] {
-        place_at(ctx, &block, cell).await?;
-    }
-    for cell in &obsidian[8..] {
-        place_at(ctx, "obsidian", *cell).await?;
+    // Down off the pillar to light it.
+    match ctx.walk(Goal::Block(stand)).await {
+        Err(e) if e.fatal() => return Err(e),
+        _ => {}
     }
     hold(ctx, "flint_and_steel").await?;
     for _ in 0..3 {
         ctx.walk(Goal::Near(obsidian[0], 3.0)).await.ok();
-        let _ = ctx.bot.use_item_on_block(obsidian[0], Face::Up).await;
+        let _ = crate::ctx::bounded(ctx.bot.use_item_on_block(obsidian[0], Face::Up)).await;
         ctx.wait(4).await?;
         if ctx.bot.block_name(inside[0]).is_some_and(|b| short(b) == "portal") {
             ctx.memory.portal = Some(Place { at: inside[0], dimension: ctx.dimension() });
+            ctx.memory.portal_site = None;
             ctx.say(&format!("portal lit at {} {} {}", o[0], o[1], o[2]));
             return Ok(inside[0]);
         }
@@ -195,6 +279,7 @@ pub async fn farm(ctx: &mut Ctx, spot: [i32; 3], mobs: &[&str], item: &str, n: u
     let item = id(item);
     let start = count(&ctx.bot, &item);
     let mut idle = 0;
+    let mut visited: Vec<[i32; 3]> = vec![spot];
     while count(&ctx.bot, &item) < start + n {
         ctx.alive()?;
         let me = ctx.bot.state().player.position.clone();
@@ -214,14 +299,33 @@ pub async fn farm(ctx: &mut Ctx, spot: [i32; 3], mobs: &[&str], item: &str, n: u
             }
             None => {
                 idle += 1;
-                if idle > 60 {
+                if idle > 240 {
                     return Err(SkillError::NotFound(format!("no {} came for {} ticks", short(mobs[0]), idle * 20)));
                 }
-                if crate::scan::dist2(ctx.feet(), spot) > 64 {
-                    ctx.doing = format!("to the spawner at {} {} {}", spot[0], spot[1], spot[2]);
-                    match ctx.walk(Goal::Near(spot, 5.0)).await {
+                // A spawner of theirs, once one is in the index, else on round the fortress's bricks.
+                let spawner = ctx.scan.nearest(ctx.feet(), 128, |b| short(b) == "mob_spawner", |p| ctx.avoided(p)).first().map(|(p, _)| *p);
+                let goal = match spawner {
+                    Some(s) => s,
+                    None if idle % 15 == 1 => {
+                        let bricks = ctx.scan.nearest(ctx.feet(), 96, |b| short(b) == "nether_brick", |p| visited.iter().any(|v| crate::scan::dist2(*v, p) < 24 * 24));
+                        match bricks.get(bricks.len() / 2).or(bricks.first()) {
+                            Some((p, _)) => {
+                                visited.push(*p);
+                                *p
+                            }
+                            None => spot,
+                        }
+                    }
+                    None => ctx.feet(),
+                };
+                if crate::scan::dist2(ctx.feet(), goal) > 36 {
+                    ctx.doing = format!("{} at {} {} {}", if spawner.is_some() { "to the spawner" } else { "round the fortress" }, goal[0], goal[1], goal[2]);
+                    let mut opts = crate::ctx::walk_opts();
+                    opts.give_up_ticks = Some(300);
+                    match ctx.walk_with(Goal::Near(goal, 4.0), opts).await {
                         Err(e) if e.fatal() => return Err(e),
-                        _ => {}
+                        Err(_) => ctx.avoid_for(goal, 6000),
+                        Ok(()) => {}
                     }
                 }
                 ctx.wait(20).await?;
@@ -231,24 +335,75 @@ pub async fn farm(ctx: &mut Ctx, spot: [i32; 3], mobs: &[&str], item: &str, n: u
     Ok(())
 }
 
-/// One arrow at a mob: draw, aim (leading it a little), loose.
+/// A fully drawn arrow: speed (blocks a tick), gravity and drag per tick.
+const ARROW_SPEED: f32 = 3.0;
+const ARROW_GRAVITY: f32 = 0.05;
+const ARROW_DRAG: f32 = 0.99;
+
+/// The pitch (degrees, up positive) that lands an arrow `dh` above the bow at horizontal distance
+/// `d`, and the ticks it flies: the flattest that does, from a simulated flight.
+pub fn ballistic(d: f32, dh: f32) -> Option<(f32, u32)> {
+    let mut best: Option<(f32, f32, u32)> = None;
+    let mut pitch = -60.0f32;
+    while pitch <= 80.0 {
+        let r = pitch.to_radians();
+        let (mut x, mut y, mut vx, mut vy) = (0.0f32, 0.0f32, ARROW_SPEED * r.cos(), ARROW_SPEED * r.sin());
+        for t in 1..200u32 {
+            x += vx;
+            y += vy;
+            vx *= ARROW_DRAG;
+            vy = vy * ARROW_DRAG - ARROW_GRAVITY;
+            if x >= d {
+                let miss = (y - dh).abs();
+                if best.is_none_or(|(_, m, _)| miss < m) {
+                    best = Some((pitch, miss, t));
+                }
+                break;
+            }
+            if vx < 0.01 {
+                break;
+            }
+        }
+        pitch += 0.25;
+    }
+    best.filter(|(_, miss, _)| *miss < 1.0).map(|(p, _, t)| (p, t))
+}
+
+/// One arrow at a mob: drawn, aimed where it will be when the arrow gets there, loosed.
 pub async fn shoot(ctx: &mut Ctx, target: u64) -> SkillResult {
     hold(ctx, "bow").await?;
     ctx.bot.use_item();
     for tick in 0..22 {
         let Some(e) = ctx.entity(target) else { break };
         let (p, v) = (e.position.clone(), e.velocity.clone());
+        // Its middle: crystals and the dragon stand on their position.
+        let middle = if short(&e.kind) == "ender_dragon" { 1.5 } else { 1.0 };
         let eye = ctx.bot.eye_position();
-        let d = ((p.x - eye[0]).powi(2) + (p.z - eye[2]).powi(2)).sqrt();
-        // Lead and drop: aim higher the farther it is.
-        let aim = [p.x + v.x * 4.0, p.y + 0.9 + d * d * 0.0025 + v.y * 4.0, p.z + v.z * 4.0];
-        ctx.bot.look_at(aim).await?;
+        let mut aim = [p.x, p.y + middle, p.z];
+        let mut aimed = None;
+        for _ in 0..3 {
+            let (dx, dz) = (aim[0] - eye[0], aim[2] - eye[2]);
+            let Some((pitch, t)) = ballistic(dx.hypot(dz), aim[1] - eye[1]) else { break };
+            aimed = Some(pitch);
+            aim = [p.x + v.x * t as f32, p.y + middle + v.y * t as f32, p.z + v.z * t as f32];
+        }
+        // A point along the solved direction: towards the lead, at the solved pitch.
+        let (dx, dz) = (aim[0] - eye[0], aim[2] - eye[2]);
+        let flat = dx.hypot(dz).max(0.01);
+        let point = match aimed {
+            Some(pitch) => [eye[0] + dx / flat * 10.0, eye[1] + pitch.to_radians().tan() * 10.0, eye[2] + dz / flat * 10.0],
+            None => aim,
+        };
+        crate::ctx::bounded(ctx.bot.look_at(point)).await?;
         if tick >= 20 {
             break;
         }
         ctx.step().await?;
     }
     ctx.bot.release_item();
+    let tick = ctx.tick();
+    let kind = ctx.entity(target).map_or("gone".to_owned(), |e| short(&e.kind).to_owned());
+    ctx.log.collapsed(tick, "shot", &format!("shot at {kind} ({} arrows left)", count(&ctx.bot, "arrow")));
     ctx.wait(5).await
 }
 
@@ -274,4 +429,119 @@ pub async fn ender_pearls(ctx: &mut Ctx, n: u32) -> SkillResult {
         return Ok(());
     }
     skills::hunt(ctx, &["minecraft:enderman"], "ender_pearl", n - have).await
+}
+
+/// A water source near the player (a still block with air or the player above it).
+fn water_source(ctx: &Ctx, range: i32) -> Option<[i32; 3]> {
+    let feet = ctx.feet();
+    let mut best: Option<([i32; 3], i32)> = None;
+    for dx in -range..=range {
+        for dz in -range..=range {
+            for dy in -6..=4 {
+                let p = [feet[0] + dx, feet[1] + dy, feet[2] + dz];
+                let still = ctx.bot.block_state(p).is_some_and(|s| short(s.name) == "water" && s.properties.contains("liquid_depth=0"));
+                if still && air(ctx, [p[0], p[1] + 1, p[2]]) && !ctx.avoided(p) {
+                    let d = crate::scan::dist2(p, feet);
+                    if best.is_none_or(|(_, b)| d < b) {
+                        best = Some((p, d));
+                    }
+                }
+            }
+        }
+    }
+    best.map(|(p, _)| p)
+}
+
+/// Fills the bag's bucket at water near (exploring for some if none is).
+pub async fn fill_bucket(ctx: &mut Ctx) -> SkillResult {
+    for _ in 0..6 {
+        let Some(w) = water_source(ctx, 24) else {
+            skills::explore(ctx).await?;
+            continue;
+        };
+        ctx.doing = format!("fill a bucket at {} {} {}", w[0], w[1], w[2]);
+        match ctx.walk(Goal::Near(w, 2.5)).await {
+            Err(e) if e.fatal() => return Err(e),
+            _ => {}
+        }
+        hold(ctx, "bucket").await?;
+        crate::ctx::bounded(ctx.bot.look_at([w[0] as f32 + 0.5, w[1] as f32 + 0.9, w[2] as f32 + 0.5])).await?;
+        let _ = crate::ctx::bounded(ctx.bot.use_item_on_block(w, Face::Up)).await;
+        ctx.wait(4).await?;
+        if count(&ctx.bot, "water_bucket") > 0 {
+            return Ok(());
+        }
+        ctx.bot.use_item();
+        ctx.wait(4).await?;
+        if count(&ctx.bot, "water_bucket") > 0 {
+            return Ok(());
+        }
+        ctx.avoid_for(w, 6000);
+    }
+    Err(SkillError::NotFound("no water to fill the bucket at".into()))
+}
+
+/// Obsidian from a lava pool: water poured beside a still lava block runs onto it and turns it (and
+/// its neighbours) to obsidian, mined after.
+pub async fn cast_obsidian(ctx: &mut Ctx) -> SkillResult {
+    let feet = ctx.feet();
+    let lava: Vec<[i32; 3]> = ctx
+        .scan
+        .nearest(feet, 128, |b| short(b) == "lava", |p| ctx.avoided(p))
+        .into_iter()
+        .map(|(p, _)| p)
+        .filter(|p| ctx.bot.block_state(*p).is_some_and(|s| s.properties.contains("liquid_depth=0")) && air(ctx, [p[0], p[1] + 1, p[2]]))
+        .collect();
+    let Some(&pool) = lava.first() else {
+        // Lava lies deep: go down and look again next time.
+        ctx.doing = "look for lava".into();
+        let _ = ctx.walk(Goal::Y(-50)).await;
+        return Err(SkillError::NotFound("no still lava with air over it in reach".into()));
+    };
+    // A solid block beside the lava with air over it: water poured onto it runs into the pool.
+    let shore = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]
+        .iter()
+        .map(|d| [pool[0] + d[0], pool[1], pool[2] + d[2]])
+        .find(|s| solid(ctx, *s) && air(ctx, [s[0], s[1] + 1, s[2]]));
+    let Some(shore) = shore else {
+        ctx.avoid_for(pool, 12_000);
+        return Err(SkillError::Failed("no shore beside the lava to pour from".into()));
+    };
+    ctx.doing = format!("cast obsidian at {} {} {}", pool[0], pool[1], pool[2]);
+    let stand = [shore[0] * 2 - pool[0], shore[1], shore[2] * 2 - pool[2]];
+    match ctx.walk(Goal::Near(stand, 1.5)).await {
+        Err(e) if e.fatal() => return Err(e),
+        _ => {}
+    }
+    hold(ctx, "water_bucket").await?;
+    crate::ctx::bounded(ctx.bot.use_item_on_block(shore, Face::Up)).await?;
+    ctx.wait(40).await?;
+    // Take the water back up, then let the index see the obsidian.
+    let water = [shore[0], shore[1] + 1, shore[2]];
+    if count(&ctx.bot, "bucket") > 0 {
+        hold(ctx, "bucket").await?;
+        let _ = crate::ctx::bounded(ctx.bot.use_item_on_block(water, Face::Up)).await;
+        ctx.wait(4).await?;
+    }
+    ctx.scan.poll(&ctx.bot);
+    if ctx.scan.nearest(pool, 6, |b| short(b) == "obsidian", |_| false).is_empty() {
+        ctx.avoid_for(pool, 12_000);
+        return Err(SkillError::Failed("the water made no obsidian".into()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_level_shot_aims_a_little_up_and_a_high_one_much_more() {
+        let (near, t) = ballistic(20.0, 0.0).unwrap();
+        assert!(near > 0.0 && near < 5.0, "{near}");
+        assert!(t > 5 && t < 12, "{t}");
+        let (high, _) = ballistic(20.0, 30.0).unwrap();
+        assert!(high > 55.0, "{high}");
+        assert!(ballistic(500.0, 0.0).is_none(), "out of range");
+    }
 }
