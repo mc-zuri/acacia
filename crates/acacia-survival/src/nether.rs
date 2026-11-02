@@ -725,17 +725,38 @@ pub async fn ender_pearls(ctx: &mut Ctx, n: u32) -> SkillResult {
         ctx.say("pearls: back to the overworld, where endermen walk at night");
         to_overworld(ctx).await?;
     }
-    // By day the overworld's endermen are few: the night waited for (a day is 24000 ticks).
-    if ctx.dimension() == OVERWORLD && !ctx.is_night() {
-        ctx.doing = "wait for the night (endermen)".into();
-        for _ in 0..700 {
-            if ctx.is_night() {
-                break;
+    if ctx.dimension() != OVERWORLD {
+        return skills::hunt(ctx, &["minecraft:enderman"], "ender_pearl", n - have).await;
+    }
+    // Endermen are few even at night: hunted all night long, over several nights, the days waited out
+    // (a day is 24000 ticks).
+    for night in 0..5 {
+        if !ctx.is_night() {
+            ctx.doing = "wait for the night (endermen)".into();
+            for _ in 0..700 {
+                if ctx.is_night() {
+                    break;
+                }
+                ctx.wait(20).await?;
             }
-            ctx.wait(20).await?;
+        }
+        while ctx.is_night() {
+            let have = count(&ctx.bot, "ender_pearl");
+            if have >= n {
+                return Ok(());
+            }
+            match skills::hunt(ctx, &["minecraft:enderman"], "ender_pearl", n - have).await {
+                Err(e) if e.fatal() => return Err(e),
+                Err(_) | Ok(()) => {}
+            }
+        }
+        let line = format!("pearls: {} of {n} after night {}", count(&ctx.bot, "ender_pearl"), night + 1);
+        ctx.say(&line);
+        if count(&ctx.bot, "ender_pearl") >= n {
+            return Ok(());
         }
     }
-    skills::hunt(ctx, &["minecraft:enderman"], "ender_pearl", n - have).await
+    Err(SkillError::NotFound(format!("only {} ender pearls after five nights", count(&ctx.bot, "ender_pearl"))))
 }
 
 /// A water source near the player (a still block with air or the player above it).
