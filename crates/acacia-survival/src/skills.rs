@@ -1399,6 +1399,10 @@ pub async fn nudge(ctx: &mut Ctx) -> SkillResult<bool> {
             way = Some((side, false));
             break;
         }
+        // Off a vine or a ledge: open beside, with ground a short drop under it (four at most).
+        if open(ctx, side) && (2..=5).any(|d| solid(ctx, [side[0], side[1] - d, side[2]])) && !(1..=5).any(|d| ctx.bot.block_name([side[0], side[1] - d, side[2]]).is_some_and(|b| b.contains("lava"))) {
+            way = way.or(Some((side, false)));
+        }
         if solid(ctx, side) && open(ctx, up) && !solid(ctx, [f[0], f[1] + 2, f[2]]) {
             way = way.or(Some((up, true)));
         }
