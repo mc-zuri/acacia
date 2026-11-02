@@ -999,13 +999,22 @@ pub async fn hunt(ctx: &mut Ctx, mobs: &[&str], item: &str, n: u32) -> SkillResu
             .nearest(&me, |e| mobs.contains(&e.kind.as_str()) && e.distance_sq(&me) < 80.0 * 80.0 && !ctx.is_left_alone(e.runtime_id) && colour.is_none_or(|c| e.metadata.color() == c))
             .map(|e| (e.runtime_id, e.feet()));
         let Some((target, at)) = target else {
+            // None in sight: a widening spiral out for them (sheep, cows are found in herds a few hundred
+            // blocks off), its place kept from try to try.
             explored += 1;
-            if explored > 8 {
-                return Err(SkillError::NotFound(format!("no {} about", mobs.iter().map(|m| short(m)).collect::<Vec<_>>().join(" or "))));
-            }
-            explore(ctx).await?;
+            let what = mobs.iter().map(|m| short(m)).collect::<Vec<_>>().join(" or ");
+            let mobs_owned: Vec<String> = mobs.iter().map(|m| (*m).to_owned()).collect();
+            let seen = move |ctx: &Ctx| {
+                let me = ctx.me();
+                ctx.bot.state().entities.nearest(&me, |e| mobs_owned.iter().any(|m| *m == e.kind) && e.distance_sq(&me) < 80.0 * 80.0).is_some()
+            };
+            crate::nether::search_leg(ctx, &what, seen).await?;
             continue;
         };
+        if explored > 0 {
+            ctx.memory.searches.remove(&mobs.iter().map(|m| short(m)).collect::<Vec<_>>().join(" or "));
+            explored = 0;
+        }
         ctx.doing = format!("hunt {} for {}", short(mobs[0]), short(&item));
         let goal = Goal::Near([at.x.floor() as i32, at.y.floor() as i32, at.z.floor() as i32], 2.5);
         let mut opts = crate::ctx::walk_opts();
