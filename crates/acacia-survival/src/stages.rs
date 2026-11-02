@@ -103,8 +103,8 @@ macro_rules! late_kit {
     };
 }
 
-const NETHER_KIT: &[&str] = late_kit!("give @s obsidian 10", "give @s flint_and_steel", "give @s golden_apple 4", "@gear iron");
-const EYES_KIT: &[&str] = late_kit!("give @s blaze_rod 12", "give @s ender_pearl 16", "give @s ender_pearl 8", "@gear iron");
+const NETHER_KIT: &[&str] = late_kit!("give @s obsidian 10", "give @s flint_and_steel", "give @s golden_apple 8", "@gear diamond");
+const EYES_KIT: &[&str] = late_kit!("give @s blaze_rod 12", "give @s ender_pearl 16", "give @s ender_pearl 8", "@gear diamond");
 const DRAGON_KIT: &[&str] = late_kit!("clear @s bed", "give @s cobblestone 64", "give @s cobblestone 64", "give @s golden_apple 12", "@gear diamond", "replaceitem entity @s slot.armor.head 0 carved_pumpkin", "execute in the_end run tp @s 0 100 30", "spreadplayers 0 30 0 4 @s", "effect @s slow_falling 10 0", "effect @s resistance 20 4");
 
 pub fn stage(id: &str) -> Option<&'static Stage> {
