@@ -116,7 +116,12 @@ async fn play(server: &mut Instance, options: &SessionOptions, name: &str, dir: 
     ctx.bot.wait_ticks(20).await.map_err(|e| e.to_string())?;
     // The late stages play their own step: a death gives the kit again (into the End for the dragon).
     if matches!(options.stage.id, "nether" | "eyes" | "dragon") {
-        ctx.after_death = options.stage.kit.iter().map(|c| c.to_string()).collect();
+        ctx.after_death = options
+            .stage
+            .kit
+            .iter()
+            .flat_map(|c| if *c == "@enchant" { crate::stages::quick_enchant(options.stage.id) } else { vec![c.to_string()] })
+            .collect();
     }
     ctx.scan.poll(&ctx.bot);
     if !options.stage.kit.is_empty() {

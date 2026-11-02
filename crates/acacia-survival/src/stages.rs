@@ -132,3 +132,26 @@ mod tests {
         }
     }
 }
+
+/// What stands for `@enchant` in a kit given again after a death: the same gear enchanted at once
+/// by command (each piece put in the hand, enchanted, worn), so the player is back in the fight
+/// without another round at the table; the first kit enchants for real.
+pub fn quick_enchant(stage: &str) -> Vec<String> {
+    let armor: &[(&str, &str)] = match stage {
+        "dragon" => &[("diamond_chestplate", "chest"), ("diamond_leggings", "legs"), ("diamond_boots", "feet")],
+        _ => &[("iron_helmet", "head"), ("iron_chestplate", "chest"), ("iron_leggings", "legs"), ("iron_boots", "feet")],
+    };
+    let mut out = Vec::new();
+    for (item, slot) in armor {
+        out.push(format!("replaceitem entity @s slot.hotbar 0 {item}"));
+        out.push("enchant @s protection 4".to_owned());
+        if *slot == "feet" {
+            out.push("enchant @s feather_falling 4".to_owned());
+        }
+        out.push(format!("@wear minecraft:{item} {slot}"));
+    }
+    for c in ["replaceitem entity @s slot.hotbar 0 diamond_sword", "enchant @s sharpness 5", "replaceitem entity @s slot.hotbar 1 bow", "give @s arrow 64"] {
+        out.push(c.to_owned());
+    }
+    out
+}

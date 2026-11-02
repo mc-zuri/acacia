@@ -102,6 +102,8 @@ impl Instance {
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()?;
+        // Gone with this process however it ends (a drop does not run when it is killed).
+        tie_to_this_process(&child);
         let stdin = child.stdin.take().expect("piped stdin");
         let (lines, _) = broadcast::channel(1024);
         let tail = Arc::new(Mutex::new(VecDeque::with_capacity(TAIL)));
@@ -411,3 +413,33 @@ mod tests {
         assert!(!skipped(root, Path::new("t/plugins/lockstep")));
     }
 }
+
+/// Puts the server into a job that closes with this process and kills what is in it, so a session
+/// killed outright takes its server with it.
+#[cfg(windows)]
+fn tie_to_this_process(child: &Child) {
+    use std::sync::OnceLock;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+    // The job's handle, kept open for this process's life (closed by the system at its end).
+    static JOB: OnceLock<usize> = OnceLock::new();
+    let job = *JOB.get_or_init(|| unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return 0;
+        }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const info).cast(), std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32);
+        job as usize
+    });
+    let Some(handle) = child.raw_handle() else { return };
+    if job != 0 && unsafe { AssignProcessToJobObject(job as _, handle as _) } == 0 {
+        tracing::warn!("the server could not be tied to this process; it may outlive a killed session");
+    }
+}
+
+#[cfg(not(windows))]
+fn tie_to_this_process(_child: &Child) {}
