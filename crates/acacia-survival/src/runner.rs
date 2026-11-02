@@ -173,6 +173,9 @@ impl Run {
                     }
                     // A quick failure waits before the next try (the world may change: day, mobs, drops).
                     if ctx.tick() - t0 < 600 {
+                        // And from somewhere else: a spot where the work cannot be done (no room for a
+                        // table in a tree's crown) fails it the same way every time.
+                        move_off(ctx).await;
                         let wait = 300 * 2u32.pow(*n - 1);
                         if ctx.wait(wait).await.is_err() {
                             continue;
@@ -285,6 +288,12 @@ async fn unstick(ctx: &mut Ctx) {
     let body = ctx.report_body();
     let tick = ctx.tick();
     ctx.log.report(tick, "stuck", &format!("STUCK: {why}"), body);
+    move_off(ctx).await;
+}
+
+/// Sixteen blocks off the spot (by the pathfinder, by hand where it finds no way), so the next try does
+/// not start where the last one failed.
+async fn move_off(ctx: &mut Ctx) {
     let feet = ctx.feet();
     let mut opts = crate::ctx::walk_opts();
     opts.give_up_ticks = Some(600);
