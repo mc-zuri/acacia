@@ -875,6 +875,37 @@ pub async fn ender_pearls(ctx: &mut Ctx, n: u32) -> SkillResult {
 }
 
 /// A water source near the player (a still block with air or the player above it).
+/// One leg of a spiral out from where the water search began (64 blocks more each second leg), the
+/// search's place kept in the memory. Eight legs a call, then a pause (no failure: the milestone comes back
+/// to it); after twenty-four, none is near.
+async fn water_leg(ctx: &mut Ctx) -> SkillResult {
+    let here = ctx.feet();
+    let state = ctx.memory.searches.entry("water".to_owned()).or_default();
+    if state.leg >= 24 {
+        state.start = None;
+        state.leg = 0;
+        return Err(SkillError::NotFound("no water within 800 blocks".into()));
+    }
+    let start = *state.start.get_or_insert(here);
+    let leg = state.leg;
+    state.leg += 1;
+    let reach = 64 * (leg as i32 / 2 + 1);
+    let (dx, dz) = [(1, 0), (0, 1), (-1, 0), (0, -1)][leg as usize % 4];
+    let (gx, gz) = (start[0] + dx * reach, start[2] + dz * reach);
+    ctx.doing = format!("look for water (XZ({gx}, {gz}))");
+    if leg == 0 {
+        ctx.say(&format!("water search: a spiral round {} {}", start[0], start[2]));
+    }
+    match ctx.walk(Goal::XZ(gx, gz)).await {
+        Err(e) if e.fatal() => return Err(e),
+        _ => {}
+    }
+    if leg % 8 == 7 && water_source(ctx, 48).is_none() {
+        return Err(SkillError::Interrupted("searching"));
+    }
+    Ok(())
+}
+
 fn water_source(ctx: &Ctx, range: i32) -> Option<[i32; 3]> {
     let feet = ctx.feet();
     let mut best: Option<([i32; 3], i32)> = None;
@@ -899,9 +930,9 @@ fn water_source(ctx: &Ctx, range: i32) -> Option<[i32; 3]> {
 pub async fn fill_bucket(ctx: &mut Ctx) -> SkillResult {
     // Far and wide before giving up: a portal's casting needs it, and a dry stretch (jungle, desert) can
     // have none for a hundred blocks.
-    for _ in 0..12 {
+    for _ in 0..24 {
         let Some(w) = water_source(ctx, 48) else {
-            skills::explore(ctx).await?;
+            water_leg(ctx).await?;
             continue;
         };
         ctx.doing = format!("fill a bucket at {} {} {}", w[0], w[1], w[2]);
