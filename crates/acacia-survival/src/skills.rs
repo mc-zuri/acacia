@@ -1238,7 +1238,13 @@ pub async fn enchant_gear(ctx: &mut Ctx) -> SkillResult {
 pub async fn tunnel_toward(ctx: &mut Ctx, x: i32, z: i32, max: i32, stop: impl Fn(&Ctx) -> bool) -> SkillResult<i32> {
     // In the nether, under its roof's lava pockets (and well over its lava sea).
     if ctx.dimension() == 1 && ctx.feet()[1] > 90 {
-        dig_down(ctx, 75).await?;
+        // Lava under the shaft stops it short: the tunnel goes from where it got to (each cell's lava is
+        // sealed off anyway).
+        match dig_down(ctx, 75).await {
+            Err(e) if e.fatal() => return Err(e),
+            Err(e) => ctx.say(&format!("tunnel: not down to 75 ({e}); from here")),
+            Ok(()) => {}
+        }
     }
     let start = ctx.feet();
     let (dx, dz) = ((x - start[0]) as f32, (z - start[2]) as f32);
