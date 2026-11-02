@@ -61,7 +61,13 @@ pub async fn mine_for(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&
     let mut gained = 0;
     let mut explored = 0;
     let mut failures = 0;
+    let mut turn_tick = u64::MAX;
     while gained < n {
+        // A tick a turn at least (see hunt).
+        if ctx.tick() == turn_tick {
+            ctx.step().await?;
+        }
+        turn_tick = ctx.tick();
         ctx.alive()?;
         ctx.night_check()?;
         let Some(target) = candidates(ctx, source.blocks).into_iter().next() else {
@@ -890,7 +896,14 @@ pub async fn hunt(ctx: &mut Ctx, mobs: &[&str], item: &str, n: u32) -> SkillResu
     let start = count(&ctx.bot, &item);
     let mut explored = 0;
     let mut kills = 0;
+    let mut turn_tick = u64::MAX;
     while count(&ctx.bot, &item) < start + n {
+        // A tick a turn at least: an enderman gone (teleported) before the walk or the blow made a turn
+        // that took none, and the loop spun on the bot's thread with the game standing still.
+        if ctx.tick() == turn_tick {
+            ctx.step().await?;
+        }
+        turn_tick = ctx.tick();
         ctx.alive()?;
         let me = ctx.me();
         // Wool of a colour from a sheep of that colour (a sheep drops its own).
