@@ -49,6 +49,10 @@ pub struct Memory {
     /// A warped forest found (its nylium), where endermen are many.
     #[serde(default)]
     pub warped: Option<Place>,
+    /// The shield's craft refused (its recipe would not take the bag's planks): the iron milestone is had
+    /// without one.
+    #[serde(default)]
+    pub no_shield: bool,
     pub deaths: Vec<Death>,
     /// Milestones reached, in order.
     pub reached: Vec<String>,

@@ -194,7 +194,7 @@ fn iron_done(ctx: &Ctx) -> bool {
     tier(ctx, "pickaxe") >= IRON
         && tier(ctx, "sword") >= IRON
         && (0..4).all(|slot| armor_tier(ctx, slot) >= IRON)
-        && skills::owns(ctx, "shield")
+        && (skills::owns(ctx, "shield") || ctx.memory.no_shield)
         && (skills::owns(ctx, "bucket") || skills::owns(ctx, "water_bucket") || skills::owns(ctx, "lava_bucket"))
 }
 
@@ -210,8 +210,16 @@ async fn iron(ctx: &mut Ctx) -> SkillResult {
             "bucket" => skills::owns(ctx, "bucket") || skills::owns(ctx, "water_bucket") || skills::owns(ctx, "lava_bucket"),
             other => knowledge::armor(other).map_or_else(|| skills::owns(ctx, other), |(slot, _)| armor_tier(ctx, slot) >= IRON),
         };
-        if !have {
-            planner::obtain(ctx, item, 1).await?;
+        if !have && !(item == "shield" && ctx.memory.no_shield) {
+            match planner::obtain(ctx, item, 1).await {
+                // The shield's recipe would not take the planks the player has (a wood it does not list):
+                // on without one; the rest of the iron gear is what counts.
+                Err(e) if item == "shield" && ctx.errors.iter().rev().take(12).any(|(_, m)| m.contains("missing ingredients for minecraft:shield")) && !e.fatal() => {
+                    ctx.say(&format!("no shield: its recipe would not take these planks ({e})"));
+                    ctx.memory.no_shield = true;
+                }
+                r => r?,
+            }
             skills::equip_armor(ctx).await?;
         }
     }
