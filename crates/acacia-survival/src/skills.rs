@@ -1231,7 +1231,8 @@ pub async fn tunnel_toward(ctx: &mut Ctx, x: i32, z: i32, max: i32, stop: impl F
 /// A tunnel cell two high opened: lava beside it sealed first, its floor filled if it would drop.
 async fn open_tunnel_cell(ctx: &mut Ctx, cell: [i32; 3]) -> SkillResult {
     let lava = |ctx: &Ctx, p: [i32; 3]| ctx.bot.block_name(p).is_some_and(|b| b.contains("lava"));
-    for c in [cell, [cell[0], cell[1] + 1, cell[2]]] {
+    // The upper cell first: the eye looks at the lower one through it.
+    for c in [[cell[0], cell[1] + 1, cell[2]], cell] {
         for n in [[c[0] + 1, c[1], c[2]], [c[0] - 1, c[1], c[2]], [c[0], c[1], c[2] + 1], [c[0], c[1], c[2] - 1], [c[0], c[1] + 1, c[2]]] {
             if lava(ctx, n) {
                 let _ = fill(ctx, n).await;
