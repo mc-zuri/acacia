@@ -259,6 +259,20 @@ pub async fn to_overworld(ctx: &mut Ctx) -> SkillResult {
         Some(p) => p,
         None => build_portal(ctx).await?,
     };
+    // Far off across the nether (a search took the player hundreds of blocks away): walked to, and
+    // tunnelled to where no walk gets there, before the step through.
+    if crate::scan::dist2(ctx.feet(), portal) > 48 * 48 {
+        ctx.doing = format!("back to the portal at {} {} {}", portal[0], portal[1], portal[2]);
+        let near_portal = move |ctx: &Ctx| crate::scan::dist2(ctx.feet(), portal) <= 24 * 24;
+        match ctx.walk(Goal::Near(portal, 8.0)).await {
+            Err(e) if e.fatal() => return Err(e),
+            Err(e) => {
+                ctx.say(&format!("back to the portal: {e}; tunnelling"));
+                skills::tunnel_toward(ctx, portal[0], portal[2], 600, near_portal).await?;
+            }
+            Ok(()) => {}
+        }
+    }
     through(ctx, portal, OVERWORLD).await
 }
 
