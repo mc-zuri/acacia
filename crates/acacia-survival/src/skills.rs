@@ -843,7 +843,43 @@ pub async fn craft(ctx: &mut Ctx, item: &str, n: u32, table: bool) -> SkillResul
             Err(SkillError::Failed(format!("craft {}: {e}", short(&item))))
         }
     }?;
-    if count(&ctx.bot, &item) > before { Ok(()) } else { Err(SkillError::Failed(format!("crafted no {}", short(&item)))) }
+    if count(&ctx.bot, &item) <= before {
+        return Err(SkillError::Failed(format!("crafted no {}", short(&item))));
+    }
+    if let Some(p) = at {
+        take_field_table(ctx, p).await?;
+    }
+    Ok(())
+}
+
+/// A table set down far from home (the home's, or the first one placed, stays where it is): picked up again
+/// after use and carried, so one stands at home and no others are left round the world.
+async fn take_field_table(ctx: &mut Ctx, p: [i32; 3]) -> SkillResult {
+    let dimension = ctx.dimension();
+    let anchor = ctx
+        .memory
+        .home
+        .filter(|h| h.dimension == dimension)
+        .map(|h| h.at)
+        .or_else(|| ctx.memory.tables.iter().find(|t| t.dimension == dimension).map(|t| t.at));
+    if anchor.is_none_or(|a| a == p || crate::scan::dist2(a, p) <= REUSE_RANGE * REUSE_RANGE) {
+        return Ok(());
+    }
+    let table = id("crafting_table");
+    let held = count(&ctx.bot, &table);
+    match dig(ctx, p).await {
+        Err(e) if e.fatal() => return Err(e),
+        Err(e) => {
+            ctx.say(&format!("table at {} {} {} left: {e}", p[0], p[1], p[2]));
+            return Ok(());
+        }
+        Ok(()) => {}
+    }
+    ctx.memory.tables.retain(|t| t.at != p);
+    if count(&ctx.bot, &table) <= held {
+        let _ = collect(ctx, p).await;
+    }
+    Ok(())
 }
 
 /// Fuel for `n` smelts from the bag: (item, count).
