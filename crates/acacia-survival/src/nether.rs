@@ -725,6 +725,16 @@ pub async fn ender_pearls(ctx: &mut Ctx, n: u32) -> SkillResult {
         ctx.say("pearls: back to the overworld, where endermen walk at night");
         to_overworld(ctx).await?;
     }
+    // By day the overworld's endermen are few: the night waited for (a day is 24000 ticks).
+    if ctx.dimension() == OVERWORLD && !ctx.is_night() {
+        ctx.doing = "wait for the night (endermen)".into();
+        for _ in 0..700 {
+            if ctx.is_night() {
+                break;
+            }
+            ctx.wait(20).await?;
+        }
+    }
     skills::hunt(ctx, &["minecraft:enderman"], "ender_pearl", n - have).await
 }
 
