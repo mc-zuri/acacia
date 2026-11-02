@@ -1124,7 +1124,7 @@ pub async fn enchant_gear(ctx: &mut Ctx) -> SkillResult {
 /// A tunnel two high from here straight towards (x, z), at most `max` blocks of it: the way through
 /// ground a walk cannot cross (the nether's lava seas and cliffs). Lava beside a cell is sealed
 /// with a block before the cell is opened; a fall is filled. Returns how far it got.
-pub async fn tunnel_toward(ctx: &mut Ctx, x: i32, z: i32, max: i32) -> SkillResult<i32> {
+pub async fn tunnel_toward(ctx: &mut Ctx, x: i32, z: i32, max: i32, stop: impl Fn(&Ctx) -> bool) -> SkillResult<i32> {
     let start = ctx.feet();
     let (dx, dz) = ((x - start[0]) as f32, (z - start[2]) as f32);
     let len = dx.hypot(dz).max(1.0);
@@ -1137,6 +1137,10 @@ pub async fn tunnel_toward(ctx: &mut Ctx, x: i32, z: i32, max: i32) -> SkillResu
         let cell = [start[0] + (ux * i as f32).round() as i32, y, start[2] + (uz * i as f32).round() as i32];
         if cell == prev {
             continue;
+        }
+        // What it tunnels for found on the way: no further.
+        if i % 16 == 0 && stop(ctx) {
+            return Ok(done);
         }
         ctx.doing = format!("tunnel towards {x} {z} ({i}/{max})");
         // One axis at a time: a diagonal step between two dug cells is no way through.

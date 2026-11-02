@@ -295,7 +295,8 @@ pub async fn find_fortress(ctx: &mut Ctx) -> SkillResult<[i32; 3]> {
         let here = ctx.feet();
         let short_by = (((gx - here[0]).pow(2) + (gz - here[2]).pow(2)) as f32).sqrt();
         if short_by > 64.0 {
-            match skills::tunnel_toward(ctx, gx, gz, 160).await {
+            let fortress_seen = |ctx: &Ctx| !ctx.scan.nearest(ctx.feet(), 160, |b| short(b) == "nether_brick", |_| false).is_empty();
+            match skills::tunnel_toward(ctx, gx, gz, 400, fortress_seen).await {
                 Err(e) if e.fatal() => return Err(e),
                 Err(e) => ctx.note_error(&e),
                 Ok(n) => ctx.say(&format!("tunnelled {n} blocks towards {gx} {gz} (the walk stopped {short_by:.0} short)")),
