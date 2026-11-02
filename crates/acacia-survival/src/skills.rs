@@ -72,6 +72,11 @@ pub async fn mine_for(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&
         turn_tick = ctx.tick();
         ctx.alive()?;
         ctx.night_check()?;
+        // The tool worn out on the way (a wooden pickaxe lasts 59 blocks): by hand the ore drops nothing, and
+        // the mining went on for good with nothing to show. Back to the planner, which makes another.
+        if source.tier > knowledge::HAND && !source.tool.is_empty() && planner::best_tier(&ctx.bot, source.tool).is_none_or(|t| t < source.tier) {
+            return Err(SkillError::Failed(format!("no {} good enough left to mine with", source.tool)));
+        }
         let Some(target) = candidates(ctx, source.blocks).into_iter().next() else {
             explored += 1;
             if explored > 6 {
