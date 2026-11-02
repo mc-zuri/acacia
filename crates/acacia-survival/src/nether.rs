@@ -378,7 +378,10 @@ pub async fn farm(ctx: &mut Ctx, spot: [i32; 3], mobs: &[&str], item: &str, n: u
             None => {
                 idle += 1;
                 if idle > 240 {
-                    return Err(SkillError::NotFound(format!("no {} came for {} ticks", short(mobs[0]), idle * 20)));
+                    // A while with none (the spawner not found yet, the fortress walked round): a pause,
+                    // the roaming goes on next time, no failure.
+                    ctx.say(&format!("no {} came for {} ticks; on round the fortress", short(mobs[0]), idle * 20));
+                    return Err(SkillError::Interrupted("farming"));
                 }
                 if idle % 60 == 0 {
                     // What is about, for the log: the spawner may not be theirs, or nothing spawns here.
