@@ -704,7 +704,9 @@ impl Ctx {
             }
             // Hurt: walled in to heal where it stands (a mob cannot follow into the gap), when there are
             // blocks for it; else away.
-            if self.bot.state().player.health < 10.0 && !self.sheltering && crate::skills::has_building_block(self) {
+            // (Not in the End: walls round the player there are a trap the dragon's breath fills; the
+            // fight with the dragon heals in its own way, away from the breath.)
+            if self.bot.state().player.health < 10.0 && !self.sheltering && self.dimension() != 2 && crate::skills::has_building_block(self) {
                 Box::pin(crate::skills::hide_and_heal(self, 18.0)).await?;
                 return Ok(());
             }
