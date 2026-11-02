@@ -599,7 +599,9 @@ impl Ctx {
             }
             // Those that hit hard up close or shoot back (wither skeletons, skeletons, blazes) are shot
             // while they are still off; the sword once they are near.
-            let shooter = matches!(kind.as_str(), "wither_skeleton" | "skeleton" | "stray" | "bogged" | "blaze");
+            // (Not blazes: they hover off and dodge about, and an arrow at one mostly misses where the
+            // sword kills it when it comes near; the farm shoots those high above.)
+            let shooter = matches!(kind.as_str(), "wither_skeleton" | "skeleton" | "stray" | "bogged");
             if shooter
                 && e.distance_sq(&self.me()) > 4.5 * 4.5
                 && crate::planner::count(&self.bot, "bow") > 0
