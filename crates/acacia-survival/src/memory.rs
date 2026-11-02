@@ -36,6 +36,11 @@ pub struct Memory {
     /// Strongholds whose portal cannot open (frames gone: a cave or another structure through it).
     #[serde(default)]
     pub broken_strongholds: Vec<[i32; 3]>,
+    /// Where the search for a fortress spirals round, and the next leg of it.
+    #[serde(default)]
+    pub fortress_search_start: Option<[i32; 3]>,
+    #[serde(default)]
+    pub fortress_search_leg: u32,
     pub deaths: Vec<Death>,
     /// Milestones reached, in order.
     pub reached: Vec<String>,

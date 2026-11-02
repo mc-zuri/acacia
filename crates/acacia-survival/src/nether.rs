@@ -267,15 +267,22 @@ pub async fn find_fortress(ctx: &mut Ctx) -> SkillResult<[i32; 3]> {
     if let Some(f) = ctx.memory.fortress.filter(|f| f.dimension == NETHER) {
         return Ok(f.at);
     }
-    let start = ctx.feet();
-    for leg in 0..12 {
+    // The spiral goes on from where the last search left it (round the same start), not over the
+    // ground it has seen already.
+    let start = *ctx.memory.fortress_search_start.get_or_insert(ctx.feet());
+    let first = ctx.memory.fortress_search_leg;
+    for leg in first..first + 8 {
+        if leg >= 24 {
+            break;
+        }
+        ctx.memory.fortress_search_leg = leg + 1;
         if let Some((p, _)) = ctx.scan.nearest(ctx.feet(), 160, |b| short(b) == "nether_brick", |_| false).first() {
             ctx.memory.fortress = Some(Place { at: *p, dimension: NETHER });
             ctx.say(&format!("fortress found at {} {} {}", p[0], p[1], p[2]));
             return Ok(*p);
         }
         // A square spiral of growing legs.
-        let reach = 96 * (leg / 2 + 1);
+        let reach = 96 * (leg as i32 / 2 + 1);
         let (dx, dz) = [(1, 0), (0, 1), (-1, 0), (0, -1)][leg as usize % 4];
         let goal = Goal::XZ(start[0] + dx * reach, start[2] + dz * reach);
         ctx.doing = format!("look for a fortress ({goal:?})");
