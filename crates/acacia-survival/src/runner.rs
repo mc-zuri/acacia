@@ -191,6 +191,10 @@ async fn recover(ctx: &mut Ctx) -> bool {
         }
     }
     ctx.deaths_seen = ctx.bot.state().player.deaths;
+    // Where it was going when it died is no place to go again (a shot spot it fell from).
+    for (_, spot) in ctx.shot_spots.drain() {
+        ctx.bad_spots.push(spot);
+    }
     if !ctx.after_death.is_empty() {
         // The kit at once (armor first): a respawn among the mobs that killed it gives no time.
         ctx.memory.deaths.push(Death { tick, at, dimension, cause: cause.clone() });

@@ -450,11 +450,27 @@ pub async fn fight_dragon(ctx: &mut Ctx) -> SkillResult {
         seen_bar |= bar.is_some();
         let me = ctx.me();
         let dragon = ctx.bot.state().entities.nearest(&me, |e| short(&e.kind) == "ender_dragon").map(|e| (e.runtime_id, e.distance_sq(&me)));
-        if seen_bar && bar.is_none() && dragon.is_none() {
+        // Dead: its bar empty or gone and no dragon about (BDS leaves the bar up at nothing).
+        if seen_bar && bar.is_none_or(|b| b <= 0.001) && dragon.is_none() {
             quiet += 1;
             if quiet > 40 {
                 ctx.dragon_killed = true;
-                ctx.say("the dragon is dead");
+                let portal = exit_portal(ctx);
+                ctx.say(&format!(
+                    "the dragon is dead; the exit portal {}",
+                    portal.map_or("not seen at the fountain".to_owned(), |p| format!("is open at {} {} {}", p[0], p[1], p[2]))
+                ));
+                // Home through the exit portal (past the credits) to the overworld.
+                if let Some(p) = portal {
+                    match nether::through(ctx, p, 0).await {
+                        Err(e) if e.fatal() => return Err(e),
+                        Err(e) => ctx.say(&format!("not through the exit portal: {e}")),
+                        Ok(()) => {
+                            let at = ctx.feet();
+                            ctx.say(&format!("back in the overworld at {} {} {}: the game is won", at[0], at[1], at[2]));
+                        }
+                    }
+                }
                 return Ok(());
             }
         } else {
@@ -570,12 +586,22 @@ pub async fn fight_dragon(ctx: &mut Ctx) -> SkillResult {
                     _ => {}
                 }
             } else {
-                // Beside the fountain, waiting for it to land.
-                ctx.wait(10).await?;
+                // Waiting for it to land, under the ground (its fireballs and swoops find a player
+                // standing in the open); out when it perches.
+                let perched_now = |ctx: &Ctx| {
+                    let me = ctx.me();
+                    ctx.bot.state().entities.nearest(&me, |e| short(&e.kind) == "ender_dragon").is_some_and(|e| e.position.y < 75.0 && e.position.x.hypot(e.position.z) < 12.0)
+                };
+                match skills::hole_until(ctx, "in a hole, waiting for the dragon to land", perched_now, 30).await {
+                    Err(e) if e.fatal() => return Err(e),
+                    Err(e) => ctx.note_error(&e),
+                    Ok(()) => {}
+                }
             }
         } else {
-            // Near the fountain, not on it (the dragon's breath lies there).
-            match ctx.walk(Goal::Near([0, 64, 12], 4.0)).await {
+            // Near the fountain, not on it (the dragon's breath lies there), eight out: two from where a
+            // blow reaches it when it perches.
+            match ctx.walk(Goal::Near([0, 64, 8], 2.0)).await {
                 Err(e) if e.fatal() => return Err(e),
                 _ => ctx.wait(20).await?,
             }
@@ -835,6 +861,11 @@ async fn uncage(ctx: &mut Ctx, c: [f32; 3]) -> SkillResult<u32> {
     Ok(broken)
 }
 
+/// An end portal block at the fountain: the exit portal, open once the dragon is dead.
+fn exit_portal(ctx: &Ctx) -> Option<[i32; 3]> {
+    (-4..=4).flat_map(|dx| (-4..=4).flat_map(move |dz| (50..=75).map(move |y| [dx, y, dz]))).find(|p| ctx.bot.block_name(*p).is_some_and(|b| b == "minecraft:end_portal"))
+}
+
 /// Iron bars round a crystal (two of the pillars have a cage).
 pub fn caged(ctx: &Ctx, c: [f32; 3]) -> bool {
     let (x, y, z) = (c[0].floor() as i32, c[1].floor() as i32, c[2].floor() as i32);
@@ -871,13 +902,16 @@ pub fn shot_spot(ctx: &Ctx, target: [f32; 3], from: [i32; 3]) -> Option<[i32; 3]
         for k in 0..24 {
             let a = k as f32 * std::f32::consts::TAU / 24.0;
             let (x, z) = ((target[0] + radius * a.cos()).floor() as i32, (target[2] + radius * a.sin()).floor() as i32);
-            if x.abs().max(z.abs()) < 6 {
+            // Off the fountain, and on the island (its outer rings run past the edge of the main island).
+            if x.abs().max(z.abs()) < 6 || x * x + z * z > 60 * 60 {
                 continue;
             }
             // The ground: the highest solid block with room above it.
             let Some(y) = (45..=80).rev().find(|y| skills::solid(ctx, [x, *y, z])) else { continue };
             let feet = [x, y + 1, z];
-            if ctx.bad_spots.iter().any(|b| crate::scan::dist2(*b, feet) < 9) || !skills::air(ctx, feet) || !skills::air(ctx, [x, y + 2, z]) || !clear_from(ctx, feet, target) {
+            // Not by the island's edge: a knock from there is a fall into the void.
+            let edge = (-3..=3).any(|dx| (-3..=3).any(|dz| !(40..=80).any(|yy| skills::solid(ctx, [x + dx, yy, z + dz]))));
+            if edge || ctx.bad_spots.iter().any(|b| crate::scan::dist2(*b, feet) < 9) || !skills::air(ctx, feet) || !skills::air(ctx, [x, y + 2, z]) || !clear_from(ctx, feet, target) {
                 continue;
             }
             let d = crate::scan::dist2(feet, from);

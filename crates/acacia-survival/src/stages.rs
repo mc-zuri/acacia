@@ -109,7 +109,7 @@ macro_rules! late_kit {
     };
 }
 
-const NETHER_KIT: &[&str] = late_kit!("give @s obsidian 10", "give @s flint_and_steel", "@enchant", "give @s golden_boots", "@wear minecraft:golden_boots feet");
+const NETHER_KIT: &[&str] = late_kit!("give @s obsidian 10", "give @s flint_and_steel", "give @s golden_apple 4", "@enchant", "give @s golden_boots", "@wear minecraft:golden_boots feet");
 const EYES_KIT: &[&str] = late_kit!("give @s blaze_rod 12", "give @s ender_pearl 16", "give @s ender_pearl 8", "@enchant", "give @s golden_boots", "@wear minecraft:golden_boots feet");
 const DRAGON_KIT: &[&str] = late_kit!("clear @s bed", "give @s diamond_chestplate", "give @s diamond_leggings", "give @s diamond_boots", "give @s cobblestone 64", "give @s cobblestone 64", "give @s golden_apple 12", "@enchant", "replaceitem entity @s slot.armor.head 0 carved_pumpkin", "execute in the_end run tp @s 55 100 0", "effect @s slow_falling 90 0", "effect @s resistance 20 4");
 

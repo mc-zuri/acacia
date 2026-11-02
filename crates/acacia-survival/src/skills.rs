@@ -246,6 +246,11 @@ pub async fn guard_ring(ctx: &mut Ctx) -> SkillResult {
 /// Walls itself in where it stands (the four sides at body height and the cell over the head) and
 /// waits, eating, until its health is back to `until` or a minute has gone; the walls are left (the
 /// walk out digs through them).
+/// Whether the bag has a block to wall in or build with.
+pub fn has_building_block(ctx: &Ctx) -> bool {
+    building_block(ctx).is_some()
+}
+
 pub async fn hide_and_heal(ctx: &mut Ctx, until: f32) -> SkillResult {
     if building_block(ctx).is_none() {
         return Ok(());
@@ -291,6 +296,13 @@ pub async fn hide_and_heal(ctx: &mut Ctx, until: f32) -> SkillResult {
 pub async fn hole_and_heal(ctx: &mut Ctx, until: f32) -> SkillResult {
     let tick = ctx.tick();
     ctx.log.collapsed(tick, "heal", &format!("reflex hurt (in a hole to heal at hp {:.0})", ctx.bot.state().player.health));
+    hole_until(ctx, "in a hole, healing", move |ctx| ctx.bot.state().player.health >= until, 60).await
+}
+
+/// Digs a hole three deep under itself, seals it over the head and waits in it (eating) until `done`
+/// or `checks` seconds have gone; then up again on blocks. Below the ground what lies on it (the
+/// dragon's breath, its fireballs' clouds) does not reach.
+pub async fn hole_until(ctx: &mut Ctx, doing: &str, done: impl Fn(&Ctx) -> bool, checks: u32) -> SkillResult {
     let top = ctx.feet();
     ctx.sheltering = true;
     let result = async {
@@ -309,9 +321,9 @@ pub async fn hole_and_heal(ctx: &mut Ctx, until: f32) -> SkillResult {
         if !solid(ctx, head) {
             let _ = fill(ctx, head).await;
         }
-        ctx.doing = "in a hole, healing".into();
-        for _ in 0..60 {
-            if ctx.bot.state().player.health >= until {
+        ctx.doing = doing.to_owned();
+        for _ in 0..checks {
+            if done(ctx) {
                 break;
             }
             eat(ctx).await?;
@@ -329,7 +341,6 @@ pub async fn hole_and_heal(ctx: &mut Ctx, until: f32) -> SkillResult {
         }
         ctx.wait(20).await?;
     }
-    ctx.say(&format!("out of the hole at hp {:.0}", ctx.bot.state().player.health));
     if ctx.feet()[1] < top[1] {
         let head = [ctx.feet()[0], ctx.feet()[1] + 2, ctx.feet()[2]];
         if solid(ctx, head) {
@@ -339,6 +350,7 @@ pub async fn hole_and_heal(ctx: &mut Ctx, until: f32) -> SkillResult {
     }
     Ok(())
 }
+
 
 /// Builds a pillar under itself up to a height: a jump, and at its top a block where the feet were.
 pub async fn pillar_up(ctx: &mut Ctx, to_y: i32) -> SkillResult {
@@ -883,7 +895,10 @@ pub async fn eat(ctx: &mut Ctx) -> SkillResult {
     let urgent = ctx.bot.state().player.health < 10.0 && count(&ctx.bot, "golden_apple") > 0;
     let best = if urgent { Some(("minecraft:golden_apple".to_owned(), 1)) } else { best };
     let Some((food, _)) = best else { return Ok(()) };
-    hold(ctx, &food).await?;
+    // Gone from the bag meanwhile (eaten, dropped at a death): no food this time, no failure.
+    if hold(ctx, &food).await.is_err() {
+        return Ok(());
+    }
     let _ = crate::ctx::bounded(ctx.bot.consume()).await;
     ctx.alive()
 }

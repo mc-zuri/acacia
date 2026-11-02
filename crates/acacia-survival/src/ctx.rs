@@ -491,7 +491,11 @@ impl Ctx {
         self.walk_with(goal, walk_opts()).await
     }
 
-    pub async fn walk_with(&mut self, goal: Goal, opts: GotoOpts) -> SkillResult {
+    pub async fn walk_with(&mut self, goal: Goal, mut opts: GotoOpts) -> SkillResult {
+        // In the End a bridge leads out over the void: no bridging there.
+        if self.dimension() == 2 {
+            opts.search.allow_bridge = false;
+        }
         let mut nav = Navigator::new(goal.clone(), opts.clone());
         let mut fights = 0;
         // Progress: the nearest it has come, and when; a walk that gets no nearer for long gives up.
@@ -607,6 +611,12 @@ impl Ctx {
                     }
                 }
                 self.bot.stop_pathing();
+                return Ok(());
+            }
+            // Hurt: walled in to heal where it stands (a mob cannot follow into the gap), when there are
+            // blocks for it; else away.
+            if self.bot.state().player.health < 10.0 && !self.sheltering && crate::skills::has_building_block(self) {
+                Box::pin(crate::skills::hide_and_heal(self, 18.0)).await?;
                 return Ok(());
             }
             if self.bot.state().player.health < 6.0 {
