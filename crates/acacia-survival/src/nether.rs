@@ -394,11 +394,13 @@ pub async fn farm(ctx: &mut Ctx, spot: [i32; 3], mobs: &[&str], item: &str, n: u
                     let tries = shots.entry(target).or_insert((0, health));
                     if tries.0 >= 6 && health.zip(tries.1).is_none_or(|(now, then)| now >= then) {
                         ctx.left_alone.insert(target, ctx.tick() + 1200);
-                        ctx.say(&format!("left the {} alone: {} arrows and unhurt", short(mobs[0]), tries.0));
+                        ctx.say(&format!("left the {} alone: {} tries and unhurt", short(mobs[0]), tries.0));
                         continue;
                     }
+                    // A try either way: a blaze with no clear arc to it (far above, over a wall) is left
+                    // alone as soon, and the farm's way back to the spawner taken instead.
+                    tries.0 += 1;
                     if clear_shot(ctx, target) {
-                        tries.0 += 1;
                         shoot(ctx, target).await?;
                     } else {
                         ctx.wait(10).await?;
