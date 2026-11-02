@@ -322,6 +322,13 @@ pub async fn hole_and_heal(ctx: &mut Ctx, until: f32) -> SkillResult {
     .await;
     ctx.sheltering = false;
     result?;
+    // Not up into the breath lying over it.
+    for _ in 0..30 {
+        if !crate::nether::breath_near(ctx, 6.0) {
+            break;
+        }
+        ctx.wait(20).await?;
+    }
     ctx.say(&format!("out of the hole at hp {:.0}", ctx.bot.state().player.health));
     if ctx.feet()[1] < top[1] {
         let head = [ctx.feet()[0], ctx.feet()[1] + 2, ctx.feet()[2]];
@@ -947,13 +954,51 @@ pub async fn enchant_gear(ctx: &mut Ctx) -> SkillResult {
         return Ok(());
     }
     let feet = ctx.feet();
-    let table = match ctx.scan.nearest(feet, 16, |b| b == "minecraft:enchanting_table", |_| false).first() {
-        Some((p, _)) => *p,
+    // One placed before near here (the index keeps no tables of this kind: the blocks themselves).
+    let mut placed = None;
+    'look: for r in 0..=10i32 {
+        for dx in -r..=r {
+            for dz in -r..=r {
+                if dx.abs().max(dz.abs()) != r {
+                    continue;
+                }
+                for dy in -3..=3 {
+                    let p = [feet[0] + dx, feet[1] + dy, feet[2] + dz];
+                    if ctx.bot.block_name(p).is_some_and(|b| b == "minecraft:enchanting_table") {
+                        placed = Some(p);
+                        break 'look;
+                    }
+                }
+            }
+        }
+    }
+    let table = match placed {
+        Some(p) => p,
         None => {
             if count(&ctx.bot, "enchanting_table") == 0 {
                 return Ok(());
             }
-            let table = place_near(ctx, "enchanting_table").await?;
+            // Cramped here (trees, a slope): a few blocks on and again.
+            let mut table = None;
+            for attempt in 0..3 {
+                match place_near(ctx, "enchanting_table").await {
+                    Ok(p) => {
+                        table = Some(p);
+                        break;
+                    }
+                    Err(e) if e.fatal() || attempt == 2 => return Err(e),
+                    Err(_) => {
+                        let here = ctx.feet();
+                        let mut opts = crate::ctx::walk_opts();
+                        opts.give_up_ticks = Some(200);
+                        match ctx.walk_with(Goal::Away(here, 6.0 + 4.0 * attempt as f32), opts).await {
+                            Err(e) if e.fatal() => return Err(e),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            let Some(table) = table else { return Ok(()) };
             ctx.scan.poll(&ctx.bot);
             let mut shelves = 0;
             'ring: for dy in [0, 1] {
@@ -968,6 +1013,14 @@ pub async fn enchant_gear(ctx: &mut Ctx) -> SkillResult {
                         let cell = [table[0] + dx, table[1] + dy, table[2] + dz];
                         // The cell between it and the table must stay air.
                         let between = [table[0] + dx.signum(), table[1] + dy, table[2] + dz.signum()];
+                        // Ground in the way is dug out (a shelf counts only with air between it and
+                        // the table).
+                        if solid(ctx, between) && !ctx.bot.block_name(between).is_some_and(|b| b.ends_with("enchanting_table")) {
+                            let _ = dig(ctx, between).await;
+                        }
+                        if solid(ctx, cell) && !ctx.bot.block_name(cell).is_some_and(|b| b.ends_with("bookshelf")) {
+                            let _ = dig(ctx, cell).await;
+                        }
                         if !air(ctx, cell) || !air(ctx, between) {
                             continue;
                         }
@@ -982,6 +1035,15 @@ pub async fn enchant_gear(ctx: &mut Ctx) -> SkillResult {
         }
     };
     ctx.doing = "enchant gear".into();
+    // At the table (one placed before may be some blocks off).
+    if crate::scan::dist2(ctx.feet(), table) > 9 {
+        let mut opts = crate::ctx::walk_opts();
+        opts.give_up_ticks = Some(300);
+        match ctx.walk_with(Goal::Near(table, 2.0), opts).await {
+            Err(e) if e.fatal() => return Err(e),
+            _ => {}
+        }
+    }
     let mut done = Vec::new();
     for name in todo {
         let Some(slot) = plain_slot(ctx, &name) else { continue };

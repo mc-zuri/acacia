@@ -403,6 +403,13 @@ pub async fn fight_dragon(ctx: &mut Ctx) -> SkillResult {
     let mut next_trace = 0u64;
     for _ in 0..4000 {
         ctx.alive()?;
+        // Still coming down (slow falling after the arrival, a knock into the air): nothing is
+        // planned from mid-air.
+        let f = ctx.feet();
+        if !skills::solid(ctx, [f[0], f[1] - 1, f[2]]) && !skills::solid(ctx, [f[0], f[1] - 2, f[2]]) && !skills::solid(ctx, [f[0], f[1] - 3, f[2]]) {
+            ctx.wait(5).await?;
+            continue;
+        }
         if let Some(b) = dragon_bar(ctx).filter(|b| *b < lowest - 0.01) {
             lowest = b;
             ctx.progress.progressed(ctx.tick());
@@ -526,9 +533,21 @@ pub async fn fight_dragon(ctx: &mut Ctx) -> SkillResult {
                     }
                     ctx.wait(5).await?;
                     if crate::ctx::bounded(ctx.bot.attack(d)).await.is_err() {
+                        // To the edge of its box (13 wide), on this side and away from its breath:
+                        // six blocks from its middle, just inside the box's edge (its bottom is above
+                        // the eye there, and the reach is 2.8 to the nearest point).
+                        let me = ctx.me();
+                        let cloud = ctx.bot.state().entities.nearest(&me, |e| short(&e.kind) == "area_effect_cloud" && e.distance_sq(&me) < 16.0 * 16.0).map(|e| e.feet());
+                        let (mut ux, mut uz) = match cloud {
+                            Some(c) => (p.x - c.x, p.z - c.z),
+                            None => (me.x - p.x, me.z - p.z),
+                        };
+                        let len = ux.hypot(uz).max(0.01);
+                        (ux, uz) = (ux / len, uz / len);
+                        let edge = [(p.x + ux * 6.0).floor() as i32, 64, (p.z + uz * 6.0).floor() as i32];
                         let mut opts = crate::ctx::walk_opts();
-                        opts.give_up_ticks = Some(20);
-                        let _ = ctx.walk_with(Goal::Near([p.x as i32, 64, p.z as i32], 3.0), opts).await;
+                        opts.give_up_ticks = Some(40);
+                        let _ = ctx.walk_with(Goal::Near(edge, 1.5), opts).await;
                     }
                     ctx.wait(3).await?;
                     if ctx.bot.state().player.health < 10.0 {
@@ -662,10 +681,16 @@ async fn far_shots(ctx: &mut Ctx, c: u64) -> SkillResult {
         opts.tolerance = 0.3;
         match ctx.walk_with(Goal::Block(spot), opts).await {
             Err(e) if e.fatal() => return Err(e),
-            Err(_) => {
-                // Not reached: another spot next time.
+            Err(e) => {
+                // Not reached: another spot next time (this one avoided), and after four the crystal is let be.
+                ctx.say(&format!("shot spot {spot:?} not reached ({e})"));
                 ctx.shot_spots.remove(&c);
-                *ctx.shots.entry(c).or_insert(0) += 1;
+                ctx.bad_spots.push(spot);
+                let misses = ctx.spot_misses.entry(c).or_insert(0);
+                *misses += 1;
+                if *misses >= 4 {
+                    ctx.shots.insert(c, 10);
+                }
                 return Ok(());
             }
             Ok(()) => {}
@@ -713,7 +738,7 @@ fn shot_spot(ctx: &Ctx, target: [f32; 3], from: [i32; 3]) -> Option<[i32; 3]> {
             // The ground: the highest solid block with room above it.
             let Some(y) = (45..=80).rev().find(|y| skills::solid(ctx, [x, *y, z])) else { continue };
             let feet = [x, y + 1, z];
-            if !skills::air(ctx, feet) || !skills::air(ctx, [x, y + 2, z]) || !clear_from(ctx, feet, target) {
+            if ctx.bad_spots.iter().any(|b| crate::scan::dist2(*b, feet) < 9) || !skills::air(ctx, feet) || !skills::air(ctx, [x, y + 2, z]) || !clear_from(ctx, feet, target) {
                 continue;
             }
             let d = crate::scan::dist2(feet, from);

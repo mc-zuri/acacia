@@ -93,6 +93,12 @@ fn portal_site(ctx: &Ctx) -> Option<[i32; 3]> {
                 if cells.iter().any(|c| ctx.bot.block_state(*c).is_none_or(|s| s.is_liquid())) {
                     continue;
                 }
+                // Not over its own enchanting table and shelves, nor where a frame would not go before.
+                if cells.iter().any(|c| ctx.bot.block_name(*c).is_some_and(|b| b.ends_with("bookshelf") || b.ends_with("enchanting_table")))
+                    || ctx.bad_spots.iter().any(|b| crate::scan::dist2(*b, o) < 36)
+                {
+                    continue;
+                }
                 // Solid blocks in the frame's plane are dug; the player's own column is in the way.
                 let dig = cells.iter().filter(|c| solid(ctx, **c)).count() as i32;
                 let inside_player = (0..4).any(|i| [o[0] + i, o[2]] == [feet[0], feet[2]]);
@@ -171,7 +177,14 @@ pub async fn build_portal(ctx: &mut Ctx) -> SkillResult<[i32; 3]> {
                 Ok(()) => {}
             }
         }
-        place_from(ctx, &item, cell, Some(from)).await?;
+        if let Err(e) = place_from(ctx, &item, cell, Some(from)).await {
+            // A frame that will not go up here: another site next time.
+            if !e.fatal() {
+                ctx.memory.portal_site = None;
+                ctx.bad_spots.push(o);
+            }
+            return Err(e);
+        }
     }
     // Down off the pillar to light it.
     match ctx.walk(Goal::Block(stand)).await {

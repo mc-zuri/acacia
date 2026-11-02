@@ -150,6 +150,9 @@ pub struct Ctx {
     pub crystal_target: Option<u64>,
     /// Where each crystal was found shootable from with a clear arc.
     pub shot_spots: std::collections::HashMap<u64, [i32; 3]>,
+    /// Shot spots the walk did not reach, and how many each crystal had.
+    pub bad_spots: Vec<[i32; 3]>,
+    pub spot_misses: HashMap<u64, u32>,
     /// The dragon died in this run.
     pub dragon_killed: bool,
     /// The server's last death message for the player (`death.attack.zombie`).
@@ -197,6 +200,8 @@ impl Ctx {
             shots: HashMap::new(),
             crystal_target: None,
             shot_spots: Default::default(),
+            bad_spots: Vec::new(),
+            spot_misses: HashMap::new(),
             after_death: Vec::new(),
             heartbeat: wall_watchdog(&log_name),
             last_status: 0,
@@ -255,7 +260,9 @@ impl Ctx {
     /// Full iron armor or better worn: the night's mobs are no reason to stop.
     pub fn armored(&self) -> bool {
         let inv = &self.bot.state().inventory;
-        (0..4).all(|i| inv.armor.get(i).and_then(|s| self.bot.state().item_name(s)).and_then(crate::knowledge::armor).is_some_and(|(_, t)| t >= crate::knowledge::IRON))
+        // Every piece on, three of them iron or better (golden boots for the piglins count).
+        let tiers: Vec<Option<u8>> = (0..4).map(|i| inv.armor.get(i).and_then(|s| self.bot.state().item_name(s)).and_then(crate::knowledge::armor).map(|(_, t)| t as u8)).collect();
+        tiers.iter().all(Option::is_some) && tiers.iter().filter(|t| t.is_some_and(|t| t >= crate::knowledge::IRON as u8)).count() >= 3
     }
 
     /// `Err(Interrupted)` when the night has come and the player is out under it (not sheltered,
