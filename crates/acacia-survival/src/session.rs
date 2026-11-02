@@ -13,7 +13,7 @@ use serde::Serialize;
 use crate::ctx::{Ctx, Log};
 use crate::memory::Memory;
 use crate::runner::{Outcome, Run};
-use crate::server::{Instance, ServerOptions};
+use crate::server::{Server, ServerOptions};
 use crate::stages::Stage;
 
 pub struct SessionOptions {
@@ -67,14 +67,14 @@ pub async fn run(options: SessionOptions) -> SessionResult {
         }
     };
     server_options.difficulty = options.difficulty.clone();
-    let mut server = match Instance::start(&server_options).await {
+    let mut server = match Server::start(&server_options).await {
         Ok(s) => s,
         Err(e) => {
             result.error = Some(format!("server: {e}"));
             return result;
         }
     };
-    let dir = server.dir.join("run");
+    let dir = server.dir().join("run");
     result.dir = dir.clone();
     match play(&mut server, &options, &name, dir.clone(), &mut result).await {
         Ok(()) => {}
@@ -86,7 +86,7 @@ pub async fn run(options: SessionOptions) -> SessionResult {
     result
 }
 
-async fn play(server: &mut Instance, options: &SessionOptions, name: &str, dir: PathBuf, result: &mut SessionResult) -> Result<(), String> {
+async fn play(server: &mut Server, options: &SessionOptions, name: &str, dir: PathBuf, result: &mut SessionResult) -> Result<(), String> {
     let mut log = Log::new(name, dir.clone());
     log.line(0, &format!("seed {}, stage {}, until {}, {} difficulty, server {}", options.seed, options.stage.id, options.until, options.difficulty, server.address()));
     let builder = Client::builder(server.address()).offline("Survivor").chunk_radius(6);

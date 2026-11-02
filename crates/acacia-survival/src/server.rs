@@ -5,6 +5,10 @@
 //! large read-only files (the server, the loader, the packs) as hard links, its settings and world its
 //! own. The instance writes its own `server.properties` (a free port, the seed, survival, operators)
 //! and the plugin's config (the fastest gate), starts the server and keeps its console.
+//!
+//! Or a server lent from a pool of lockstep servers that run for good on another machine
+//! (`ACACIA_LOCKSTEP_POOL=<ssh host>@<address>`): taken over ssh with a new world of the seed, its lease
+//! renewed while the session plays, given back at the end ([`Remote`]).
 
 use std::collections::VecDeque;
 use std::io;
@@ -443,3 +447,106 @@ fn tie_to_this_process(child: &Child) {
 
 #[cfg(not(windows))]
 fn tie_to_this_process(_child: &Child) {}
+
+/// The pool's script on the machine that runs it.
+const POOL_SCRIPT: &str = "/opt/lockstep/pool.sh";
+/// How often a lease is renewed (the pool frees one left for ten minutes).
+const RENEW_EVERY: Duration = Duration::from_secs(120);
+
+/// A server lent from the pool: its own world of the seed, on another machine.
+pub struct Remote {
+    /// The local folder for the session's own files (its log, reports, memory).
+    pub dir: PathBuf,
+    pub port: u16,
+    pub seed: i64,
+    ssh: String,
+    host: String,
+    slot: u32,
+    renew: tokio::task::JoinHandle<()>,
+}
+
+impl Remote {
+    /// `ACACIA_LOCKSTEP_POOL` as `(ssh host, address)`, when set.
+    pub fn pool_from_env() -> Option<(String, String)> {
+        let v = std::env::var("ACACIA_LOCKSTEP_POOL").ok()?;
+        let (ssh, host) = v.split_once('@')?;
+        Some((ssh.to_owned(), host.to_owned()))
+    }
+
+    /// Takes a slot of the pool with a new world of the seed; returns once its server is up.
+    pub async fn take(ssh: &str, host: &str, options: &ServerOptions) -> io::Result<Remote> {
+        let out = Command::new("ssh")
+            .args([ssh, POOL_SCRIPT, "take", &options.seed.to_string(), &options.difficulty, &options.name])
+            .stdin(Stdio::null())
+            .output()
+            .await?;
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        if !out.status.success() {
+            return Err(io::Error::other(format!("pool take: {} {}", text.trim(), String::from_utf8_lossy(&out.stderr).trim())));
+        }
+        // "slot <n> port <port>"
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let (slot, port): (u32, u16) = match words.as_slice() {
+            ["slot", n, "port", p] => (n.parse().map_err(io::Error::other)?, p.parse().map_err(io::Error::other)?),
+            _ => return Err(io::Error::other(format!("pool take: {}", text.trim()))),
+        };
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let dir = std::path::absolute(options.work.join("instances"))?.join(format!("{}.{stamp}", options.name));
+        std::fs::create_dir_all(&dir)?;
+        let (ssh_r, slot_r) = (ssh.to_owned(), slot);
+        let renew = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(RENEW_EVERY).await;
+                let _ = Command::new("ssh").args([&ssh_r, POOL_SCRIPT, "renew", &slot_r.to_string()]).stdin(Stdio::null()).output().await;
+            }
+        });
+        Ok(Remote { dir, port, seed: options.seed, ssh: ssh.to_owned(), host: host.to_owned(), slot, renew })
+    }
+
+    pub fn address(&self) -> String {
+        format!("{}:{}", self.host, self.port)
+    }
+
+    /// Gives the slot back (its server keeps running).
+    pub async fn stop(self) {
+        self.renew.abort();
+        let _ = Command::new("ssh").args([&self.ssh, POOL_SCRIPT, "give", &self.slot.to_string()]).stdin(Stdio::null()).output().await;
+    }
+}
+
+/// The session's server: one started here, or one lent from the pool.
+pub enum Server {
+    Local(Instance),
+    Remote(Remote),
+}
+
+impl Server {
+    /// A pool's server when `ACACIA_LOCKSTEP_POOL` is set, else one started here.
+    pub async fn start(options: &ServerOptions) -> io::Result<Server> {
+        match Remote::pool_from_env() {
+            Some((ssh, host)) => Ok(Server::Remote(Remote::take(&ssh, &host, options).await?)),
+            None => Ok(Server::Local(Instance::start(options).await?)),
+        }
+    }
+
+    pub fn dir(&self) -> &Path {
+        match self {
+            Server::Local(i) => &i.dir,
+            Server::Remote(r) => &r.dir,
+        }
+    }
+
+    pub fn address(&self) -> String {
+        match self {
+            Server::Local(i) => i.address(),
+            Server::Remote(r) => r.address(),
+        }
+    }
+
+    pub async fn stop(self) {
+        match self {
+            Server::Local(i) => i.stop().await,
+            Server::Remote(r) => r.stop().await,
+        }
+    }
+}
