@@ -161,7 +161,9 @@ pub fn best_gear(tier: &str) -> Vec<String> {
     let tools: [(u8, &str, &[&str]); 3] = [
         (0, "diamond_sword", &["sharpness 5", "unbreaking 3", "looting 3", "fire_aspect 2", "mending 1"]),
         (1, "bow", &["power 5", "unbreaking 3", "infinity 1", "flame 1"]),
-        (2, "diamond_pickaxe", &["efficiency 5", "unbreaking 3", "fortune 3", "mending 1"]),
+        // No efficiency: with it netherrack breaks at once, and an instant break the server times
+        // otherwise (the player off the ground) is refused, the same block again and again.
+        (2, "diamond_pickaxe", &["unbreaking 3", "fortune 3", "mending 1"]),
     ];
     for (slot, item, enchants) in tools {
         out.push(format!("@select {slot}"));
