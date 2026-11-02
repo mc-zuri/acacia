@@ -316,7 +316,12 @@ impl Ctx {
         let y = self.height();
         let fell = self.last_height - y;
         self.last_height = y;
-        fell > 0.6 && crate::planner::count(&self.bot, "water_bucket") > 0
+        if fell <= 0.6 || crate::planner::count(&self.bot, "water_bucket") == 0 {
+            return false;
+        }
+        // A fall worth the bucket: the ground four blocks or more below (a jump's way down is not).
+        let feet = self.feet();
+        !(1..=4).any(|d| crate::skills::solid(self, [feet[0], feet[1] - d, feet[2]]))
     }
 
     /// A water bucket's landing: the bucket in hand, the water poured on the ground just before it is
