@@ -319,6 +319,7 @@ pub async fn farm(ctx: &mut Ctx, spot: [i32; 3], mobs: &[&str], item: &str, n: u
     let mut idle = 0;
     let mut visited: Vec<[i32; 3]> = vec![spot];
     let mut turn_tick = u64::MAX;
+    let mut room_walks_failed = 0u32;
     while count(&ctx.bot, &item) < start + n {
         // A tick a turn at least (see fight_dragon): no spinning with the server unanswered.
         if ctx.tick() == turn_tick {
@@ -383,8 +384,11 @@ pub async fn farm(ctx: &mut Ctx, spot: [i32; 3], mobs: &[&str], item: &str, n: u
                 };
                 // A spawner works with a player within 16 of it: near enough is near enough (a walk to a
                 // cell in its room that will not come kept the player walking, nothing spawning).
+                // In its room first (the blazes come there, and a blow reaches them); only once a walk
+                // into the room has failed twice is anywhere within 12 near enough.
                 let near = match spawner {
-                    Some(sp) => crate::scan::dist2(ctx.feet(), sp) <= 12 * 12 && (ctx.feet()[1] - sp[1]).abs() <= 6,
+                    Some(sp) if room_walks_failed >= 2 => crate::scan::dist2(ctx.feet(), sp) <= 12 * 12 && (ctx.feet()[1] - sp[1]).abs() <= 6,
+                    Some(sp) => crate::scan::dist2(ctx.feet(), sp) <= 36 && (ctx.feet()[1] - sp[1]).abs() <= 2,
                     None => crate::scan::dist2(ctx.feet(), goal) <= 36,
                 };
                 if !near {
@@ -397,10 +401,20 @@ pub async fn farm(ctx: &mut Ctx, spot: [i32; 3], mobs: &[&str], item: &str, n: u
                         Some(sp) => room_cell(ctx, sp).map_or(Goal::Near(sp, 3.0), Goal::Block),
                         None => Goal::Near(goal, 4.0),
                     };
+                    let before = ctx.feet();
                     match ctx.walk_with(walk_goal, opts).await {
                         Err(e) if e.fatal() => return Err(e),
-                        Err(_) => ctx.avoid_for(goal, 6000),
-                        Ok(()) => {}
+                        Err(_) => {
+                            ctx.avoid_for(goal, 6000);
+                            if spawner.is_some() {
+                                room_walks_failed += 1;
+                            }
+                        }
+                        Ok(()) => {
+                            if spawner.is_some() && crate::scan::dist2(ctx.feet(), before) < 4 {
+                                room_walks_failed += 1;
+                            }
+                        }
                     }
                 }
                 ctx.wait(20).await?;
