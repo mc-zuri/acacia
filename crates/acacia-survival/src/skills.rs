@@ -1170,6 +1170,10 @@ pub async fn enchant_gear(ctx: &mut Ctx) -> SkillResult {
 /// ground a walk cannot cross (the nether's lava seas and cliffs). Lava beside a cell is sealed
 /// with a block before the cell is opened; a fall is filled. Returns how far it got.
 pub async fn tunnel_toward(ctx: &mut Ctx, x: i32, z: i32, max: i32, stop: impl Fn(&Ctx) -> bool) -> SkillResult<i32> {
+    // In the nether, under its roof's lava pockets (and well over its lava sea).
+    if ctx.dimension() == 1 && ctx.feet()[1] > 90 {
+        dig_down(ctx, 75).await?;
+    }
     let start = ctx.feet();
     let (dx, dz) = ((x - start[0]) as f32, (z - start[2]) as f32);
     let len = dx.hypot(dz).max(1.0);
@@ -1223,6 +1227,11 @@ async fn open_tunnel_cell(ctx: &mut Ctx, cell: [i32; 3]) -> SkillResult {
         }
         if solid(ctx, c) {
             dig(ctx, c).await?;
+        }
+        // Lava come in from further off once the cell was open: filled before the step into it.
+        if lava(ctx, c) {
+            let _ = fill(ctx, c).await;
+            let _ = dig(ctx, c).await;
         }
     }
     let floor = [cell[0], cell[1] - 1, cell[2]];
