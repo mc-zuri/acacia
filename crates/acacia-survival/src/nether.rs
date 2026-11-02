@@ -458,6 +458,10 @@ pub async fn farm(ctx: &mut Ctx, spot: [i32; 3], mobs: &[&str], item: &str, n: u
                             }
                         }
                     }
+                } else if over_a_drop(ctx) {
+                    // Waiting on a bridge over the lava sea: a ring of blocks at the feet, so a blow or a
+                    // fireball does not knock the player off it.
+                    skills::guard_ring(ctx).await?;
                 }
                 ctx.wait(20).await?;
             }
@@ -988,4 +992,13 @@ pub async fn back_for_drops(ctx: &mut Ctx) -> SkillResult {
     );
     ctx.say(&line);
     Ok(())
+}
+
+/// A cell beside the player with nothing under it for four blocks (a bridge's edge, a cliff).
+fn over_a_drop(ctx: &Ctx) -> bool {
+    let f = ctx.feet();
+    [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| {
+        let side = [f[0] + dx, f[1], f[2] + dz];
+        skills::air(ctx, side) && (1..=4).all(|d| !skills::solid(ctx, [side[0], side[1] - d, side[2]]))
+    })
 }
