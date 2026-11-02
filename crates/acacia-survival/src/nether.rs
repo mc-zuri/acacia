@@ -309,7 +309,9 @@ pub async fn find_fortress(ctx: &mut Ctx) -> SkillResult<[i32; 3]> {
             }
         }
     }
-    Err(SkillError::NotFound("no fortress found".into()))
+    // Searching still (the spiral goes on, a new one after it): no failure of the stage, a pause in it.
+    ctx.say(&format!("no fortress yet after {} legs of the search", ctx.memory.fortress_search_leg));
+    Err(SkillError::Interrupted("searching for a fortress"))
 }
 
 /// Fights mobs of a kind about a spot (a spawner) for an item.
