@@ -1130,37 +1130,55 @@ pub async fn tunnel_toward(ctx: &mut Ctx, x: i32, z: i32, max: i32) -> SkillResu
     let len = dx.hypot(dz).max(1.0);
     let (ux, uz) = (dx / len, dz / len);
     let y = start[1];
-    let lava = |ctx: &Ctx, p: [i32; 3]| ctx.bot.block_name(p).is_some_and(|b| b.contains("lava"));
+    let mut prev = start;
     let mut done = 0;
     for i in 1..=max.min(len as i32) {
         ctx.alive()?;
         let cell = [start[0] + (ux * i as f32).round() as i32, y, start[2] + (uz * i as f32).round() as i32];
+        if cell == prev {
+            continue;
+        }
         ctx.doing = format!("tunnel towards {x} {z} ({i}/{max})");
-        for c in [cell, [cell[0], y + 1, cell[2]]] {
-            // Its sides and top first: no lava let in.
-            for n in [[c[0] + 1, c[1], c[2]], [c[0] - 1, c[1], c[2]], [c[0], c[1], c[2] + 1], [c[0], c[1], c[2] - 1], [c[0], c[1] + 1, c[2]]] {
-                if lava(ctx, n) {
-                    let _ = fill(ctx, n).await;
+        // One axis at a time: a diagonal step between two dug cells is no way through.
+        let steps = if cell[0] != prev[0] && cell[2] != prev[2] { vec![[cell[0], y, prev[2]], cell] } else { vec![cell] };
+        for step in steps {
+            open_tunnel_cell(ctx, step).await?;
+            let mut opts = crate::ctx::walk_opts();
+            opts.give_up_ticks = Some(100);
+            match ctx.walk_with(Goal::Block(step), opts).await {
+                Err(e) if e.fatal() => return Err(e),
+                Err(e) => {
+                    ctx.say(&format!("tunnel stopped at {step:?}: {e}"));
+                    return Ok(done);
                 }
-            }
-            if solid(ctx, c) {
-                dig(ctx, c).await?;
-            } else if lava(ctx, c) {
-                let _ = fill(ctx, c).await;
-                dig(ctx, c).await?;
+                Ok(()) => {}
             }
         }
-        let floor = [cell[0], y - 1, cell[2]];
-        if !solid(ctx, floor) {
-            let _ = fill(ctx, floor).await;
-        }
-        let mut opts = crate::ctx::walk_opts();
-        opts.give_up_ticks = Some(100);
-        match ctx.walk_with(Goal::Block(cell), opts).await {
-            Err(e) if e.fatal() => return Err(e),
-            Err(_) => break,
-            Ok(()) => done = i,
-        }
+        prev = cell;
+        done = i;
     }
     Ok(done)
+}
+
+/// A tunnel cell two high opened: lava beside it sealed first, its floor filled if it would drop.
+async fn open_tunnel_cell(ctx: &mut Ctx, cell: [i32; 3]) -> SkillResult {
+    let lava = |ctx: &Ctx, p: [i32; 3]| ctx.bot.block_name(p).is_some_and(|b| b.contains("lava"));
+    for c in [cell, [cell[0], cell[1] + 1, cell[2]]] {
+        for n in [[c[0] + 1, c[1], c[2]], [c[0] - 1, c[1], c[2]], [c[0], c[1], c[2] + 1], [c[0], c[1], c[2] - 1], [c[0], c[1] + 1, c[2]]] {
+            if lava(ctx, n) {
+                let _ = fill(ctx, n).await;
+            }
+        }
+        if lava(ctx, c) {
+            let _ = fill(ctx, c).await;
+        }
+        if solid(ctx, c) {
+            dig(ctx, c).await?;
+        }
+    }
+    let floor = [cell[0], cell[1] - 1, cell[2]];
+    if !solid(ctx, floor) {
+        let _ = fill(ctx, floor).await;
+    }
+    Ok(())
 }
