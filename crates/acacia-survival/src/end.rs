@@ -661,6 +661,12 @@ async fn snipe_crystals(ctx: &mut Ctx) -> SkillResult {
 async fn far_shots(ctx: &mut Ctx, c: u64) -> SkillResult {
     let Some(p) = ctx.entity(c).map(|e| e.position.clone()) else { return Ok(()) };
     let target = [p.x, p.y + nether::aim_height("ender_crystal"), p.z];
+    // In an iron cage: no arrow gets in (a lob meets its roof, a flat shot its sides).
+    if caged(ctx, [p.x, p.y, p.z]) {
+        ctx.say(&format!("the crystal at {:.0} {:.0} {:.0} is caged; not shot at", p.x, p.y, p.z));
+        ctx.shots.insert(c, 10);
+        return Ok(());
+    }
     let feet = ctx.feet();
     let spot = match ctx.shot_spots.get(&c).copied().filter(|s| clear_from(ctx, *s, target)) {
         Some(s) => s,
@@ -701,7 +707,13 @@ async fn far_shots(ctx: &mut Ctx, c: u64) -> SkillResult {
         *n += 1;
         *n
     };
-    ctx.doing = format!("shoot a crystal from {:?} (shot {n})", ctx.feet());
+    let lob = clear_arc(ctx, ctx.feet(), target) == Some(true);
+    if lob {
+        ctx.lob.insert(c);
+    } else {
+        ctx.lob.remove(&c);
+    }
+    ctx.doing = format!("shoot a crystal from {:?} (shot {n}{})", ctx.feet(), if lob { ", a lob" } else { "" });
     nether::shoot(ctx, c).await?;
     // Out of the tracker is destroyed only near enough for it to be still tracked if it stood.
     let me = ctx.me();
@@ -717,18 +729,39 @@ async fn far_shots(ctx: &mut Ctx, c: u64) -> SkillResult {
     Ok(())
 }
 
-/// Whether an arrow from standing at `feet` reaches `target` clear of the blocks.
-fn clear_from(ctx: &Ctx, feet: [i32; 3], target: [f32; 3]) -> bool {
+/// Iron bars round a crystal (two of the pillars have a cage).
+pub fn caged(ctx: &Ctx, c: [f32; 3]) -> bool {
+    let (x, y, z) = (c[0].floor() as i32, c[1].floor() as i32, c[2].floor() as i32);
+    (-2..=2).any(|dx| (-2..=2).any(|dz| (0..=4).any(|dy| ctx.bot.block_name([x + dx, y + dy, z + dz]).is_some_and(|b| b.ends_with("iron_bars")))))
+}
+
+/// The arc an arrow from standing at `feet` reaches `target` by clear of the blocks: `Some(false)`
+/// the flat one, `Some(true)` the lob.
+pub fn clear_arc(ctx: &Ctx, feet: [i32; 3], target: [f32; 3]) -> Option<bool> {
     let eye = [feet[0] as f32 + 0.5, feet[1] as f32 + 1.62, feet[2] as f32 + 0.5];
     let (dx, dz) = (target[0] - eye[0], target[2] - eye[2]);
-    nether::ballistic(dx.hypot(dz), target[1] - (eye[1] - 0.1)).is_some_and(|(pitch, _)| nether::arc_clear(ctx, eye, target, pitch, 0.9))
+    let (flat, lob) = nether::ballistic_arcs(dx.hypot(dz), target[1] - (eye[1] - 0.1));
+    let clear = |arc: Option<(f32, u32)>| arc.is_some_and(|(pitch, _)| nether::arc_clear(ctx, eye, target, pitch, 0.9));
+    if clear(flat) {
+        Some(false)
+    } else if clear(lob) {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+fn clear_from(ctx: &Ctx, feet: [i32; 3], target: [f32; 3]) -> bool {
+    clear_arc(ctx, feet, target).is_some()
 }
 
 /// A cell on the island to shoot `target` from with a clear arc: rings round the pillar 10 to 40
 /// blocks out, off the fountain, the nearest to `from` first among the clear ones.
-fn shot_spot(ctx: &Ctx, target: [f32; 3], from: [i32; 3]) -> Option<[i32; 3]> {
+pub fn shot_spot(ctx: &Ctx, target: [f32; 3], from: [i32; 3]) -> Option<[i32; 3]> {
     let mut best: Option<([i32; 3], i32)> = None;
-    for radius in [12.0f32, 18.0, 24.0, 32.0, 40.0] {
+    // Mid-range first: near the pillar a lob is all but straight up, where a slip of the aim
+    // counts the most.
+    for radius in [24.0f32, 18.0, 32.0, 12.0, 40.0] {
         for k in 0..24 {
             let a = k as f32 * std::f32::consts::TAU / 24.0;
             let (x, z) = ((target[0] + radius * a.cos()).floor() as i32, (target[2] + radius * a.sin()).floor() as i32);

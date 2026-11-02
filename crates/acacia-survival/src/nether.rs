@@ -380,6 +380,64 @@ const ARROW_DRAG: f32 = 0.99;
 
 /// The pitch (degrees, up positive) that lands an arrow `dh` above the bow at horizontal distance
 /// `d`, and the ticks it flies: the flattest that does, from a simulated flight.
+/// How high an arrow loosed at `pitch` is when it is `d` out, and after how many ticks.
+fn height_at(pitch: f32, d: f32) -> Option<(f32, u32)> {
+    let r = pitch.to_radians();
+    let (mut x, mut y, mut vx, mut vy) = (0.0f32, 0.0f32, ARROW_SPEED * r.cos(), ARROW_SPEED * r.sin());
+    for t in 1..400u32 {
+        // In steps of a quarter tick near the end, for the steep arcs.
+        if x + vx >= d {
+            let f = (d - x) / vx;
+            return Some((y + vy * f, t));
+        }
+        x += vx;
+        y += vy;
+        vx *= ARROW_DRAG;
+        vy = vy * ARROW_DRAG - ARROW_GRAVITY;
+        if vx < 0.005 {
+            return None;
+        }
+    }
+    None
+}
+
+/// Both arcs that carry an arrow `d` out and `dh` up: the flat one and the lob, which comes down on
+/// the target from above (over a pillar's edge the flat one runs into). Each `(pitch, ticks)`.
+pub fn ballistic_arcs(d: f32, dh: f32) -> (Option<(f32, u32)>, Option<(f32, u32)>) {
+    // The height at `d` rises with the pitch to a top, then falls: one crossing of `dh` each side.
+    let mut samples: Vec<(f32, f32)> = Vec::new();
+    let mut pitch = -60.0f32;
+    while pitch <= 89.5 {
+        if let Some((y, _)) = height_at(pitch, d) {
+            samples.push((pitch, y));
+        }
+        pitch += 0.5;
+    }
+    let Some(top) = samples.iter().enumerate().max_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(i, _)| i) else { return (None, None) };
+    if samples[top].1 < dh {
+        return (None, None);
+    }
+    let solve = |lo: f32, hi: f32| -> Option<(f32, u32)> {
+        // f(lo) and f(hi) on either side of dh: halved down to a hundredth of a degree.
+        let f = |p: f32| height_at(p, d).map(|(y, _)| y - dh);
+        let (mut a, mut b) = (lo, hi);
+        let (fa, fb) = (f(a)?, f(b)?);
+        if fa.signum() == fb.signum() {
+            return None;
+        }
+        for _ in 0..40 {
+            let m = (a + b) / 2.0;
+            let fm = f(m)?;
+            if fm.signum() == fa.signum() { a = m } else { b = m }
+        }
+        let p = (a + b) / 2.0;
+        height_at(p, d).filter(|(y, _)| (y - dh).abs() < 0.5).map(|(_, t)| (p, t))
+    };
+    let flat = samples[..=top].windows(2).find(|w| (w[0].1 - dh).signum() != (w[1].1 - dh).signum()).and_then(|w| solve(w[0].0, w[1].0));
+    let lob = samples[top..].windows(2).find(|w| (w[0].1 - dh).signum() != (w[1].1 - dh).signum()).and_then(|w| solve(w[0].0, w[1].0));
+    (flat, lob)
+}
+
 pub fn ballistic(d: f32, dh: f32) -> Option<(f32, u32)> {
     let mut best: Option<(f32, f32, u32)> = None;
     let mut pitch = -60.0f32;
@@ -486,11 +544,22 @@ pub async fn shoot(ctx: &mut Ctx, target: u64) -> SkillResult {
         let middle = aim_height(short(&e.kind));
         let eye = ctx.bot.eye_position();
         let bias = ctx.aim_bias.get(&target).copied().unwrap_or(0.0);
+        // Across the line of the shot, as learnt from the arrows before (+ to the right).
+        let side = ctx.aim_side.get(&target).copied().unwrap_or(0.0);
+        let p = {
+            let (dx, dz) = (p.x - eye[0], p.z - eye[2]);
+            let d = dx.hypot(dz).max(0.01);
+            let mut q = p.clone();
+            q.x += -dz / d * side;
+            q.z += dx / d * side;
+            q
+        };
         let mut aim = [p.x, p.y + middle + bias, p.z];
         let mut aimed = None;
         for _ in 0..3 {
             let (dx, dz) = (aim[0] - eye[0], aim[2] - eye[2]);
-            let Some((pitch, t)) = ballistic(dx.hypot(dz), aim[1] - (eye[1] - ARROW_DROP)) else { break };
+            let arc = if ctx.lob.contains(&target) { ballistic_arcs(dx.hypot(dz), aim[1] - (eye[1] - ARROW_DROP)).1 } else { ballistic(dx.hypot(dz), aim[1] - (eye[1] - ARROW_DROP)) };
+            let Some((pitch, t)) = arc else { break };
             aimed = Some(pitch);
             aim = [p.x + v.x * t as f32, p.y + middle + bias + v.y * t as f32, p.z + v.z * t as f32];
         }
@@ -519,6 +588,7 @@ pub async fn shoot(ctx: &mut Ctx, target: u64) -> SkillResult {
     let mut arrow: Option<u64> = None;
     let mut miss: Option<f32> = None;
     let mut path: Vec<(f32, f32, f32)> = Vec::new();
+    ctx.last_miss = None;
     for _ in 0..60 {
         ctx.step().await?;
         if breath_near(ctx, 8.0) {
@@ -544,6 +614,14 @@ pub async fn shoot(ctx: &mut Ctx, target: u64) -> SkillResult {
         let d_arrow = (a.x - eye[0]).hypot(a.z - eye[2]);
         if d_arrow >= d_target - 1.0 {
             miss = Some(a.y - (t.y + middle));
+            // Across the line of the shot: + to its right.
+            let (ux, uz) = ((t.x - eye[0]) / d_target.max(0.01), (t.z - eye[2]) / d_target.max(0.01));
+            let right = (a.x - t.x) * -uz + (a.z - t.z) * ux;
+            ctx.last_miss = Some((a.y - (t.y + middle), right));
+            if right.abs() < 20.0 {
+                let side = ctx.aim_side.entry(target).or_insert(0.0);
+                *side = (*side - right * 0.7).clamp(-8.0, 8.0);
+            }
             break;
         }
     }
@@ -691,5 +769,8 @@ mod tests {
         let (high, _) = ballistic(20.0, 30.0).unwrap();
         assert!(high > 55.0, "{high}");
         assert!(ballistic(500.0, 0.0).is_none(), "out of range");
+        let (flat, lob) = ballistic_arcs(30.0, 20.0);
+        let (flat, lob) = (flat.unwrap(), lob.unwrap());
+        assert!(lob.0 > flat.0 + 10.0 && lob.1 > flat.1, "the lob is steeper and longer: {flat:?} {lob:?}");
     }
 }

@@ -153,6 +153,12 @@ pub struct Ctx {
     /// Shot spots the walk did not reach, and how many each crystal had.
     pub bad_spots: Vec<[i32; 3]>,
     pub spot_misses: HashMap<u64, u32>,
+    /// Targets shot with the lob (from above, over an edge the flat arc meets).
+    pub lob: std::collections::HashSet<u64>,
+    /// How far the last arrow passed from what it was shot at (above, to the right), when seen.
+    pub last_miss: Option<(f32, f32)>,
+    /// A learnt correction across the line of the shot, per target.
+    pub aim_side: HashMap<u64, f32>,
     /// The dragon died in this run.
     pub dragon_killed: bool,
     /// The server's last death message for the player (`death.attack.zombie`).
@@ -202,6 +208,9 @@ impl Ctx {
             shot_spots: Default::default(),
             bad_spots: Vec::new(),
             spot_misses: HashMap::new(),
+            lob: Default::default(),
+            last_miss: None,
+            aim_side: HashMap::new(),
             after_death: Vec::new(),
             heartbeat: wall_watchdog(&log_name),
             last_status: 0,
