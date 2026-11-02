@@ -1,0 +1,223 @@
+//! Plays: the next milestone not reached, its work, again after a failure (backing off), and after a
+//! death the way back to the things it dropped.
+
+use std::time::Instant;
+
+use acacia_bot::pathfind::Goal;
+
+use crate::ctx::{Ctx, SkillError, dimension_name};
+use crate::knowledge::{is_hostile, short};
+use crate::memory::Death;
+use crate::milestones::{MILESTONES, stock};
+use crate::skills;
+
+/// Failures in a row of one milestone before play stops.
+pub const MAX_FAILURES: u32 = 5;
+/// Deaths in a row (no milestone between) before play stops.
+pub const MAX_DEATHS: u32 = 12;
+/// Drops lie this long (ticks) before they despawn.
+const DROP_LIFETIME: u64 = 6000;
+
+/// How play ended.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub enum Outcome {
+    /// The milestone it played for is reached.
+    Reached,
+    OutOfTicks,
+    /// A milestone failed too often in a row.
+    Failed(String),
+    Disconnected,
+}
+
+pub struct Run {
+    pub until: String,
+    pub max_ticks: u64,
+    pub milestone_ticks: Vec<(String, u64, f64)>,
+    pub deaths: u32,
+}
+
+impl Run {
+    pub fn new(until: &str, max_ticks: u64) -> Self {
+        Self { until: until.to_owned(), max_ticks, milestone_ticks: Vec::new(), deaths: 0 }
+    }
+
+    pub async fn play(&mut self, ctx: &mut Ctx, memory_path: &std::path::Path) -> Outcome {
+        let started = Instant::now();
+        let start_tick = ctx.tick();
+        let mut failures: std::collections::HashMap<&str, u32> = Default::default();
+        let mut deaths_in_a_row = 0;
+        let mut working_on = "";
+        let (mut last_tick, mut still) = (u64::MAX, 0u32);
+        loop {
+            // A round that let no tick pass, again and again, is a loop: let time pass.
+            if ctx.tick() == last_tick {
+                still += 1;
+                if still >= 20 {
+                    still = 0;
+                    if ctx.wait(20).await.is_err() && ctx.alive().is_ok() {
+                        return Outcome::Disconnected;
+                    }
+                }
+            } else {
+                still = 0;
+            }
+            last_tick = ctx.tick();
+            if ctx.tick() - start_tick > self.max_ticks {
+                ctx.say(&format!("out of ticks ({})", self.max_ticks));
+                return Outcome::OutOfTicks;
+            }
+            if ctx.alive().is_err() {
+                self.deaths += 1;
+                deaths_in_a_row += 1;
+                if !recover(ctx).await {
+                    return Outcome::Disconnected;
+                }
+                if deaths_in_a_row >= MAX_DEATHS {
+                    return Outcome::Failed(format!("{deaths_in_a_row} deaths in a row"));
+                }
+                continue;
+            }
+            // Milestones reached from what the player has.
+            let mut next = None;
+            for m in &MILESTONES {
+                if ctx.memory.reached(m.id) {
+                    continue;
+                }
+                if (m.done)(ctx) {
+                    ctx.memory.reached.push(m.id.to_owned());
+                    let ticks = ctx.tick() - start_tick;
+                    let wall = started.elapsed().as_secs_f64();
+                    self.milestone_ticks.push((m.id.to_owned(), ticks, wall));
+                    ctx.progress.progressed(ctx.tick());
+                    deaths_in_a_row = 0;
+                    let line = format!("milestone {} reached ({ticks} ticks, {wall:.0} s wall) stock: {}", m.id, stock(ctx));
+                    ctx.say(&line);
+                    ctx.memory.save(memory_path);
+                    continue;
+                }
+                next = Some(m);
+                break;
+            }
+            if ctx.memory.reached(&self.until) {
+                return Outcome::Reached;
+            }
+            let Some(m) = next else { return Outcome::Reached };
+            if working_on != m.id {
+                working_on = m.id;
+                ctx.say(&format!("milestone {}: start ({})", m.id, m.title));
+            }
+            let t0 = ctx.tick();
+            match (m.work)(ctx).await {
+                Ok(()) => {}
+                Err(SkillError::Died) => {}
+                Err(SkillError::Interrupted("night")) => match skills::shelter(ctx).await {
+                    Err(SkillError::Disconnected) => return Outcome::Disconnected,
+                    Err(SkillError::Died) | Ok(()) => {}
+                    Err(e) => {
+                        // Whatever went wrong, time passes before the next try: never a loop in one tick.
+                        ctx.note_error(&e);
+                        let tick = ctx.tick();
+                        ctx.log.collapsed(tick, "shelter failed", &format!("night: shelter failed: {e}"));
+                        ctx.sheltering = true;
+                        let _ = ctx.wait(200).await;
+                        ctx.sheltering = false;
+                    }
+                },
+                Err(SkillError::Interrupted(_)) => {}
+                Err(SkillError::Disconnected) => return Outcome::Disconnected,
+                Err(e) => {
+                    ctx.note_error(&e);
+                    let n = failures.entry(m.id).or_insert(0);
+                    *n += 1;
+                    ctx.say(&format!("milestone {} failed ({n}): {e}", m.id));
+                    if *n >= MAX_FAILURES {
+                        let body = ctx.report_body();
+                        let tick = ctx.tick();
+                        ctx.log.report(tick, "failed", &format!("milestone {} failed {n} times; last: {e}", m.id), body);
+                        return Outcome::Failed(format!("{}: {e}", m.id));
+                    }
+                    // A quick failure waits before the next try (the world may change: day, mobs, drops).
+                    if ctx.tick() - t0 < 600 {
+                        let wait = 300 * 2u32.pow(*n - 1);
+                        if ctx.wait(wait).await.is_err() {
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// After a death: back up, then to where it died for what it dropped, when that is worth it.
+/// False if the connection is gone.
+async fn recover(ctx: &mut Ctx) -> bool {
+    let tick = ctx.tick();
+    let (at, dimension) = (ctx.last_alive.0, ctx.last_alive.1);
+    let near: Vec<String> = {
+        let me = &ctx.bot.state().player.position;
+        ctx.bot.state().entities.iter().filter(|e| is_hostile(&e.kind) && e.distance_sq(me) < 16.0 * 16.0).map(|e| short(&e.kind).to_owned()).collect()
+    };
+    let lava = ctx.bot.block_name(at).is_some_and(|b| b.contains("lava"));
+    // The server's death message, once it has come.
+    for _ in 0..10 {
+        ctx.housekeeping();
+        if ctx.death_message.is_some() || ctx.bot.wait_ticks(1).await.is_err() {
+            break;
+        }
+    }
+    let cause = if let Some(message) = ctx.death_message.take() {
+        if near.is_empty() { message } else { format!("{message} (near {})", near.join(", ")) }
+    } else if lava {
+        "lava".to_owned()
+    } else if near.is_empty() {
+        "no hostile near (fall, drowning, starving?)".to_owned()
+    } else {
+        format!("near {}", near.join(", "))
+    };
+    // Back alive (the bot respawns by itself).
+    for _ in 0..2000 {
+        if ctx.bot.state().player.alive {
+            break;
+        }
+        if ctx.bot.wait_ticks(1).await.is_err() {
+            return false;
+        }
+    }
+    ctx.deaths_seen = ctx.bot.state().player.deaths;
+    let _ = ctx.wait(20).await;
+    ctx.memory.deaths.push(Death { tick, at, dimension, cause: cause.clone() });
+    let spawn = ctx.feet();
+    let far = crate::scan::dist2(spawn, at) as f64;
+    let skip = if dimension != ctx.dimension() {
+        Some("another dimension")
+    } else if lava {
+        Some("lava burnt the drops")
+    } else if at[1] < -64 {
+        Some("the void")
+    } else if far.sqrt() * 5.0 > (DROP_LIFETIME - 600) as f64 {
+        Some("too far to get there before they despawn")
+    } else if ctx.memory.deaths.iter().rev().skip(1).take(3).any(|d| crate::scan::dist2(d.at, at) < 64) {
+        Some("died there before")
+    } else {
+        None
+    };
+    let mut line = format!("died at {} {} {} ({}): {cause}", at[0], at[1], at[2], dimension_name(dimension));
+    match skip {
+        Some(why) => line.push_str(&format!("; drops left: {why}")),
+        None => {
+            let before: u32 = crate::planner::owned_all(&ctx.bot).iter().map(|(_, c)| c).sum();
+            let back = ctx.walk(Goal::Near(at, 2.0)).await;
+            if back.is_ok() {
+                let _ = skills::collect(ctx, at).await;
+            }
+            let after: u32 = crate::planner::owned_all(&ctx.bot).iter().map(|(_, c)| c).sum();
+            match back {
+                Ok(()) => line.push_str(&format!("; back to the spot, picked up {} items", after.saturating_sub(before))),
+                Err(e) => line.push_str(&format!("; not back to the spot: {e}")),
+            }
+        }
+    }
+    ctx.say(&line);
+    !matches!(ctx.alive(), Err(SkillError::Disconnected))
+}

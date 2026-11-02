@@ -1,0 +1,51 @@
+//! What a run remembers about its world, saved as `memory.json` with each milestone.
+
+use serde::{Deserialize, Serialize};
+
+/// A block in a dimension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub at: [i32; 3],
+    pub dimension: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Death {
+    pub tick: u64,
+    pub at: [i32; 3],
+    pub dimension: i32,
+    pub cause: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Memory {
+    /// Where the player respawns (its bed, else the world spawn it first stood on).
+    pub home: Option<Place>,
+    /// Crafting tables and furnaces it placed.
+    pub tables: Vec<Place>,
+    pub furnaces: Vec<Place>,
+    /// The overworld side and the nether side of its portal.
+    pub portal: Option<Place>,
+    pub nether_portal: Option<Place>,
+    /// The nether fortress found.
+    pub fortress: Option<Place>,
+    /// The stronghold's end portal frame found.
+    pub stronghold: Option<Place>,
+    pub deaths: Vec<Death>,
+    /// Milestones reached, in order.
+    pub reached: Vec<String>,
+}
+
+impl Memory {
+    pub fn load(path: &std::path::Path) -> Option<Memory> {
+        serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+    }
+
+    pub fn save(&self, path: &std::path::Path) {
+        let _ = std::fs::write(path, serde_json::to_string_pretty(self).unwrap_or_default());
+    }
+
+    pub fn reached(&self, id: &str) -> bool {
+        self.reached.iter().any(|r| r == id)
+    }
+}

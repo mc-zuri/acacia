@@ -1,4 +1,16 @@
 //! A rule-based survival player on acacia-bot (docs/survival.md), and the lockstep BDS instances it
 //! plays on.
 
+pub mod ctx;
+pub mod knowledge;
+pub mod memory;
+pub mod nether;
+pub mod milestones;
+pub mod planner;
+pub mod runner;
+pub mod scan;
 pub mod server;
+pub mod session;
+pub mod skills;
+pub mod stages;
+pub mod watchdog;

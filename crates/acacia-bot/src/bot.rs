@@ -217,6 +217,12 @@ impl Bot {
         (self.lockstep.turnaround, self.lockstep.round_trip)
     }
 
+    /// The events queued so far ([`BotEvent`]s that came while actions ran, which [`Bot::next`] would
+    /// return), taken without waiting: for a caller that drives the bot through actions only.
+    pub fn take_events(&mut self) -> Vec<BotEvent> {
+        self.pending.drain(..).collect()
+    }
+
     /// Client ticks run since the connection, gated or not.
     pub fn ticks(&self) -> u64 {
         self.ticks

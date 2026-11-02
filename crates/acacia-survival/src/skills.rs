@@ -1,0 +1,561 @@
+//! The player's skills: mining with drop pickup, stations placed and used (crafting table,
+//! furnace), hunting, exploring, equipping.
+
+use acacia_bot::interact::Face;
+use acacia_bot::pathfind::Goal;
+use acacia_bot::survival::Destination;
+
+use crate::ctx::{Ctx, SkillError, SkillResult};
+use crate::knowledge::{self, MineSource, drop_of, id, is_log, short};
+use crate::planner::{self, count};
+use crate::scan::dist2;
+
+const FACES: [Face; 6] = [Face::Down, Face::Up, Face::North, Face::South, Face::West, Face::East];
+/// How far the index is searched for a block to mine.
+const MINE_RANGE: i32 = 96;
+/// How far around the player a block the index does not keep (stone, dirt, sand) is looked for.
+const LOCAL_RANGE: i32 = 10;
+/// A block that failed is left alone this long.
+const AVOID_TICKS: u64 = 6000;
+/// How far a station counts as at hand.
+const STATION_RANGE: i32 = 24;
+
+pub fn solid(ctx: &Ctx, p: [i32; 3]) -> bool {
+    ctx.bot.block_state(p).is_some_and(|s| !s.is_air() && !s.is_liquid() && !s.boxes.is_empty())
+}
+
+pub fn air(ctx: &Ctx, p: [i32; 3]) -> bool {
+    ctx.bot.block_state(p).is_some_and(|s| s.is_air())
+}
+
+/// Blocks matching `pred` near the player, nearest first: from the index, or for blocks it does not
+/// keep, a look at the blocks around.
+fn candidates(ctx: &Ctx, pred: fn(&str) -> bool) -> Vec<[i32; 3]> {
+    let feet = ctx.feet();
+    let indexed = ctx.scan.nearest(feet, MINE_RANGE, pred, |p| ctx.avoided(p));
+    if !indexed.is_empty() {
+        return indexed.into_iter().map(|(p, _)| p).collect();
+    }
+    let mut out = Vec::new();
+    for dx in -LOCAL_RANGE..=LOCAL_RANGE {
+        for dy in -LOCAL_RANGE / 2..=LOCAL_RANGE / 2 {
+            for dz in -LOCAL_RANGE..=LOCAL_RANGE {
+                let p = [feet[0] + dx, feet[1] + dy, feet[2] + dz];
+                if ctx.bot.block_name(p).is_some_and(pred) && !ctx.avoided(p) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out.sort_by_key(|p| dist2(*p, feet) + if p[1] < feet[1] { 2 } else { 0 });
+    out
+}
+
+/// Mines `n` of what a source drops.
+pub async fn mine(ctx: &mut Ctx, source: &MineSource, n: u32) -> SkillResult {
+    let mut gained = 0;
+    let mut explored = 0;
+    let mut failures = 0;
+    while gained < n {
+        ctx.alive()?;
+        ctx.night_check()?;
+        let Some(target) = candidates(ctx, source.blocks).into_iter().next() else {
+            explored += 1;
+            if explored > 6 {
+                return Err(SkillError::NotFound(format!("nothing to mine nearby after exploring {} times", explored - 1)));
+            }
+            match source.depth {
+                Some(y) if ctx.feet()[1] > y + 4 && ctx.dimension() == 0 => {
+                    ctx.doing = format!("going down to y {y}");
+                    ctx.walk(Goal::Y(y)).await.or_else(|e| if e.fatal() { Err(e) } else { Ok(()) })?;
+                }
+                _ => explore(ctx).await?,
+            }
+            continue;
+        };
+        let block = ctx.bot.block_name(target).unwrap_or("?").to_owned();
+        let drop = drop_of(&block);
+        ctx.doing = format!("mine {} at {} {} {} ({gained}/{n})", short(&block), target[0], target[1], target[2]);
+        make_room(ctx).await?;
+        let before = count(&ctx.bot, &drop);
+        match dig(ctx, target).await {
+            Ok(()) => {
+                collect(ctx, target).await?;
+                let now = count(&ctx.bot, &drop);
+                if now > before {
+                    gained += now - before;
+                    failures = 0;
+                } else if ctx.bot.block_name(target).is_some_and(source.blocks) {
+                    ctx.avoid_for(target, AVOID_TICKS);
+                }
+            }
+            Err(e) if e.fatal() => return Err(e),
+            Err(e) => {
+                ctx.note_error(&e);
+                ctx.avoid_for(target, AVOID_TICKS);
+                failures += 1;
+                if failures >= 8 {
+                    return Err(e);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Walks to a block and breaks it with the best tool.
+pub async fn dig(ctx: &mut Ctx, target: [i32; 3]) -> SkillResult {
+    let eye = ctx.bot.eye_position();
+    let d2 = (eye[0] - target[0] as f32 - 0.5).powi(2) + (eye[1] - target[1] as f32 - 0.5).powi(2) + (eye[2] - target[2] as f32 - 0.5).powi(2);
+    if d2 > 16.0 || !FACES.iter().any(|f| ctx.bot.sees_face(target, *f)) {
+        ctx.walk(Goal::Near(target, 2.0)).await?;
+    }
+    ctx.bot.equip_best_tool(target).await?;
+    match ctx.bot.break_block(target).await {
+        // Behind other blocks: right up to it (the path digs through), then again.
+        Err(acacia_bot::ActionError::NotVisible(_)) => {
+            ctx.walk(Goal::Near(target, 1.2)).await?;
+            ctx.bot.equip_best_tool(target).await?;
+            ctx.bot.break_block(target).await?;
+        }
+        r => r?,
+    }
+    ctx.alive()
+}
+
+/// Items thrown away when the bag runs out of room, least useful first.
+const JUNK: [&str; 14] = [
+    "dirt", "leaf_litter", "gravel", "sand", "andesite", "diorite", "granite", "tuff", "cobbled_deepslate", "netherrack", "rotten_flesh",
+    "wheat_seeds", "short_grass", "poisonous_potato",
+];
+/// Free main-inventory slots kept.
+const FREE_SLOTS: usize = 4;
+
+/// Throws junk away while the bag has fewer than [`FREE_SLOTS`] free slots (keeping a stack of
+/// cobblestone-like blocks for bridging).
+pub async fn make_room(ctx: &mut Ctx) -> SkillResult {
+    for junk in JUNK {
+        let free = ctx.bot.state().inventory.main.iter().filter(|s| s.is_empty()).count();
+        if free >= FREE_SLOTS {
+            return Ok(());
+        }
+        let name = id(junk);
+        while let Some(slot) = ctx.bot.find_item(&name) {
+            let n = ctx.bot.state().inventory.main.iter().filter(|s| ctx.bot.state().item_name(s) == Some(name.as_str())).count();
+            if n <= 1 && matches!(junk, "dirt" | "cobbled_deepslate" | "netherrack") {
+                break;
+            }
+            let stack = ctx.bot.state().find_item(&name).map_or(1, |(_, _, s)| s.count);
+            ctx.bot.drop_item(slot, stack.min(64) as u8).await?;
+            ctx.wait(1).await?;
+            if ctx.bot.state().inventory.main.iter().filter(|s| s.is_empty()).count() >= FREE_SLOTS {
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Picks up the drops near a block.
+pub async fn collect(ctx: &mut Ctx, at: [i32; 3]) -> SkillResult {
+    ctx.wait(4).await?;
+    for _ in 0..4 {
+        let Some(drop) = ctx.drops_near(at, 6.0).into_iter().next() else { return Ok(()) };
+        let mut opts = crate::ctx::walk_opts();
+        opts.give_up_ticks = Some(100);
+        match ctx.walk_with(Goal::Block(drop), opts).await {
+            Err(e) if e.fatal() => return Err(e),
+            _ => ctx.wait(3).await?,
+        }
+    }
+    Ok(())
+}
+
+/// Walks a stretch in a direction it has not tried lately.
+pub async fn explore(ctx: &mut Ctx) -> SkillResult {
+    let feet = ctx.feet();
+    let turn = (ctx.tick() / 7 + u64::from(ctx.memory.deaths.len() as u32)) % 8;
+    let angle = turn as f32 * std::f32::consts::FRAC_PI_4;
+    let (x, z) = (feet[0] + (angle.cos() * 48.0) as i32, feet[2] + (angle.sin() * 48.0) as i32);
+    ctx.doing = format!("explore towards {x} {z}");
+    match ctx.walk(Goal::XZ(x, z)).await {
+        Err(e) if e.fatal() => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// A station block (`crafting_table`, `furnace`) at hand: one known near, else one made and placed.
+pub async fn station(ctx: &mut Ctx, name: &str) -> SkillResult<[i32; 3]> {
+    let name = id(name);
+    let feet = ctx.feet();
+    let lit = format!("minecraft:lit_{}", short(&name));
+    let known = ctx.scan.nearest(feet, STATION_RANGE, |b| b == "minecraft:crafting_table" || b.ends_with("furnace"), |p| ctx.avoided(p));
+    if let Some((p, _)) = known.into_iter().find(|(_, b)| *b == name || *b == lit) {
+        return Ok(p);
+    }
+    planner::obtain(ctx, &name, 1).await?;
+    let p = place_near(ctx, &name).await?;
+    let place = crate::memory::Place { at: p, dimension: ctx.dimension() };
+    if short(&name) == "crafting_table" { ctx.memory.tables.push(place) } else { ctx.memory.furnaces.push(place) }
+    Ok(p)
+}
+
+/// A station within reach and in sight: walked up to; one that stays hidden (dug round, behind a
+/// block) is left for another, placed anew if need be.
+pub async fn use_station(ctx: &mut Ctx, name: &str) -> SkillResult<[i32; 3]> {
+    for _ in 0..3 {
+        let p = station(ctx, name).await?;
+        for radius in [3.0, 1.5] {
+            if near_and_seen(ctx, p) {
+                return Ok(p);
+            }
+            match ctx.walk(Goal::Near(p, radius)).await {
+                Err(e) if e.fatal() => return Err(e),
+                _ => {}
+            }
+        }
+        if near_and_seen(ctx, p) {
+            return Ok(p);
+        }
+        ctx.avoid_for(p, AVOID_TICKS * 4);
+    }
+    Err(SkillError::NoPath(format!("no {} in reach and sight", short(name))))
+}
+
+fn near_and_seen(ctx: &Ctx, p: [i32; 3]) -> bool {
+    let eye = ctx.bot.eye_position();
+    let d2 = (eye[0] - p[0] as f32 - 0.5).powi(2) + (eye[1] - p[1] as f32 - 0.5).powi(2) + (eye[2] - p[2] as f32 - 0.5).powi(2);
+    d2 < 16.0 && FACES.iter().any(|f| ctx.bot.sees_face(p, *f))
+}
+
+/// Puts an item in the hand.
+pub async fn hold(ctx: &mut Ctx, item: &str) -> SkillResult {
+    let slot = ctx.bot.find_item(&id(item)).ok_or_else(|| SkillError::NotFound(format!("no {} in the bag", short(item))))?;
+    ctx.bot.equip(slot, Destination::Hand).await?;
+    Ok(())
+}
+
+/// Places a block beside the player; returns where. Any air cell in reach with a solid block to
+/// click against will do (the ground under it first); with none, one is dug out.
+pub async fn place_near(ctx: &mut Ctx, item: &str) -> SkillResult<[i32; 3]> {
+    for attempt in 0..3 {
+        hold(ctx, item).await?;
+        let feet = ctx.feet();
+        let mut cells: Vec<([i32; 3], [i32; 3], Face)> = Vec::new();
+        for dx in -2..=2i32 {
+            for dz in -2..=2i32 {
+                for dy in -1..=2i32 {
+                    let cell = [feet[0] + dx, feet[1] + dy, feet[2] + dz];
+                    // Not where the player stands.
+                    if dx == 0 && dz == 0 && (dy == 0 || dy == 1) || !air(ctx, cell) {
+                        continue;
+                    }
+                    for face in Face::ALL {
+                        // The block clicked is on the other side of the face from the cell.
+                        let against = face.adjacent(cell);
+                        let against = [2 * cell[0] - against[0], 2 * cell[1] - against[1], 2 * cell[2] - against[2]];
+                        let usable = ctx.bot.block_state(against).is_some_and(|s| !acacia_bot::interact::is_interactive(s));
+                        if solid(ctx, against) && usable {
+                            cells.push((cell, against, face));
+                        }
+                    }
+                }
+            }
+        }
+        cells.sort_by_key(|(cell, _, face)| (dist2(*cell, feet), *face != Face::Up));
+        for (cell, against, face) in cells.into_iter().take(16) {
+            match ctx.bot.place_block(against, face).await {
+                Ok(()) => {
+                    ctx.wait(2).await?;
+                    if ctx.bot.block_name(cell).is_some_and(|b| b == id(item)) {
+                        return Ok(cell);
+                    }
+                    tracing::debug!(?cell, now = ?ctx.bot.block_name(cell), "placed, but the block is not there");
+                }
+                Err(e) => tracing::debug!(?cell, %e, "place refused"),
+            }
+            ctx.alive()?;
+        }
+        // No room: dig a cell out beside the feet.
+        let dirs = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+        let (dx, dz) = dirs[attempt % 4];
+        let cell = [feet[0] + dx, feet[1], feet[2] + dz];
+        if solid(ctx, cell) && ctx.bot.block_name(cell).is_some_and(|b| short(b) != "bedrock") {
+            let _ = dig(ctx, cell).await;
+        }
+    }
+    Err(SkillError::Failed(format!("no room to place {}", short(item))))
+}
+
+/// A block for building (shelters, pillars): the bag's commonest.
+fn building_block(ctx: &Ctx) -> Option<String> {
+    ["cobblestone", "cobbled_deepslate", "dirt", "netherrack", "stone", "oak_planks"].iter().map(|b| id(b)).find(|b| count(&ctx.bot, b) > 0)
+}
+
+/// Fills one cell with a building block (clicking any solid face beside it).
+pub async fn fill(ctx: &mut Ctx, cell: [i32; 3]) -> SkillResult {
+    let block = building_block(ctx).ok_or_else(|| SkillError::NotFound("no building block".into()))?;
+    hold(ctx, &block).await?;
+    for face in Face::ALL {
+        let against = face.adjacent(cell);
+        let against = [2 * cell[0] - against[0], 2 * cell[1] - against[1], 2 * cell[2] - against[2]];
+        if solid(ctx, against) && ctx.bot.block_state(against).is_some_and(|s| !acacia_bot::interact::is_interactive(s)) && ctx.bot.place_block(against, face).await.is_ok() {
+            ctx.wait(2).await?;
+            if solid(ctx, cell) {
+                return Ok(());
+            }
+        }
+    }
+    Err(SkillError::Failed(format!("could not fill {cell:?}")))
+}
+
+/// The server's bed item (`white_bed`, or `bed` with a colour).
+pub fn bed_item(ctx: &Ctx) -> Option<String> {
+    let names = ["minecraft:white_bed", "minecraft:bed"];
+    names
+        .iter()
+        .find(|b| count(&ctx.bot, b) > 0)
+        .or_else(|| names.iter().find(|b| !ctx.bot.recipes_for(b).is_empty()))
+        .or_else(|| names.iter().find(|b| ctx.bot.state().items.id(b).is_some()))
+        .map(|b| (*b).to_owned())
+}
+
+/// Sleeps the night through in its own bed (placed, slept in, taken back up in the morning), else
+/// digs two blocks down, closes the hole over the head and waits for the morning.
+pub async fn shelter(ctx: &mut Ctx) -> SkillResult {
+    ctx.sheltering = true;
+    let result = match bed_item(ctx).filter(|b| owns(ctx, b)) {
+        Some(bed) => match sleep_night(ctx, &bed).await {
+            Err(e) if e.fatal() => Err(e),
+            Err(e) => {
+                ctx.say(&format!("night: no sleep ({e}), digging in"));
+                shelter_night(ctx).await
+            }
+            ok => ok,
+        },
+        None => shelter_night(ctx).await,
+    };
+    ctx.sheltering = false;
+    result
+}
+
+async fn sleep_night(ctx: &mut Ctx, bed: &str) -> SkillResult {
+    // A bed needs two cells: the place skill finds room for the foot, the server the head.
+    let at = place_near(ctx, bed).await?;
+    ctx.doing = "sleep".into();
+    let slept = ctx.bot.sleep(at).await;
+    if let Err(e) = slept {
+        let _ = dig(ctx, at).await;
+        let _ = collect(ctx, at).await;
+        return Err(SkillError::Failed(format!("sleep: {e}")));
+    }
+    ctx.say(&format!("night: asleep in a bed at {} {} {}", at[0], at[1], at[2]));
+    let mut waited = 0;
+    while ctx.is_night() && waited < 12_000 {
+        ctx.wait(20).await?;
+        waited += 20;
+    }
+    let _ = ctx.bot.wake().await;
+    ctx.progress.progressed(ctx.tick());
+    ctx.wait(10).await?;
+    let _ = dig(ctx, at).await;
+    collect(ctx, at).await?;
+    ctx.say("morning: up, bed taken");
+    Ok(())
+}
+
+async fn shelter_night(ctx: &mut Ctx) -> SkillResult {
+    let top = ctx.feet();
+    ctx.doing = "shelter for the night".into();
+    ctx.say(&format!("night: sheltering at {} {} {}", top[0], top[1], top[2]));
+    for depth in 1..=2 {
+        let below = [top[0], top[1] - depth, top[2]];
+        let under = [top[0], top[1] - depth - 1, top[2]];
+        if ctx.bot.block_name(under).is_some_and(|b| b.contains("lava") || b.contains("water")) || !solid(ctx, under) {
+            break;
+        }
+        if solid(ctx, below) {
+            match dig(ctx, below).await {
+                Err(e) if e.fatal() => return Err(e),
+                Err(_) => break,
+                Ok(()) => {}
+            }
+        }
+        // The drop falls in with the player: its block closes the hole.
+        ctx.wait(10).await?;
+        collect(ctx, below).await?;
+    }
+    let head = [ctx.feet()[0], ctx.feet()[1] + 2, ctx.feet()[2]];
+    if !solid(ctx, head) {
+        let _ = fill(ctx, head).await;
+    }
+    let mut waited = 0;
+    while ctx.is_night() && waited < 12_000 {
+        if let Some(target) = ctx.threat() {
+            ctx.fight(target).await?;
+        }
+        ctx.wait(20).await?;
+        waited += 20;
+    }
+    ctx.progress.progressed(ctx.tick());
+    if solid(ctx, head) {
+        let _ = dig(ctx, head).await;
+    }
+    ctx.say("morning: out of the shelter");
+    Ok(())
+}
+
+/// Crafts `n` of an item, at a crafting table when the recipe needs one.
+pub async fn craft(ctx: &mut Ctx, item: &str, n: u32, table: bool) -> SkillResult {
+    let item = id(item);
+    let before = count(&ctx.bot, &item);
+    ctx.doing = format!("craft {n} {}", short(&item));
+    let at = if table {
+        Some(use_station(ctx, "crafting_table").await?)
+    } else {
+        None
+    };
+    match ctx.bot.craft(&item, n, at).await {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            if let Some(p) = at {
+                ctx.avoid_for(p, 600);
+            }
+            Err(SkillError::Failed(format!("craft {}: {e}", short(&item))))
+        }
+    }?;
+    if count(&ctx.bot, &item) > before { Ok(()) } else { Err(SkillError::Failed(format!("crafted no {}", short(&item)))) }
+}
+
+/// Fuel for `n` smelts from the bag: (item, count).
+fn fuel_for(ctx: &Ctx, n: u32) -> Option<(String, u32)> {
+    for (fuel, per) in knowledge::FUELS {
+        let owned = if fuel == "planks" {
+            planner::owned_all(&ctx.bot).into_iter().find(|(name, c)| short(name).ends_with("_planks") && *c as f32 * per >= n as f32).map(|(n, _)| n)
+        } else {
+            Some(fuel.to_owned()).filter(|f| count(&ctx.bot, f) as f32 * per >= n as f32 || (count(&ctx.bot, f) > 0 && per >= 8.0))
+        };
+        if let Some(name) = owned {
+            let needed = ((n as f32 / per).ceil() as u32).max(1).min(count(&ctx.bot, &name));
+            return Some((name, needed));
+        }
+    }
+    None
+}
+
+/// Smelts `n` items of `input` (already in the bag) at a furnace.
+pub async fn smelt(ctx: &mut Ctx, input: &str, n: u32) -> SkillResult {
+    let mut left = n.min(count(&ctx.bot, input));
+    if left == 0 {
+        return Err(SkillError::NotFound(format!("no {} to smelt", short(input))));
+    }
+    while left > 0 {
+        let batch = left.min(64);
+        if fuel_for(ctx, batch).is_none() {
+            // Coal if there is some near, else planks.
+            if planner::obtain(ctx, "minecraft:coal", batch.div_ceil(8)).await.is_err() {
+                let planks = batch.div_ceil(3) * 2;
+                crate::planner::obtain_planks(ctx, planks).await?;
+            }
+        }
+        let (fuel, fuel_n) = fuel_for(ctx, batch).ok_or_else(|| SkillError::NotFound("no fuel".into()))?;
+        let furnace = use_station(ctx, "furnace").await?;
+        ctx.doing = format!("smelt {batch} {} with {fuel_n} {}", short(input), short(&fuel));
+        let taken = match ctx.bot.smelt(furnace, input, batch as u8, Some((&fuel, fuel_n.min(64) as u8))).await {
+            Ok(t) => t,
+            Err(e) => {
+                ctx.avoid_for(furnace, AVOID_TICKS);
+                return Err(SkillError::from(e));
+            }
+        };
+        ctx.alive()?;
+        if taken == 0 {
+            return Err(SkillError::Failed(format!("smelted no {}", short(input))));
+        }
+        left = left.saturating_sub(u32::from(taken));
+    }
+    Ok(())
+}
+
+/// Hunts mobs for an item.
+pub async fn hunt(ctx: &mut Ctx, mobs: &[&str], item: &str, n: u32) -> SkillResult {
+    let item = id(item);
+    let start = count(&ctx.bot, &item);
+    let mut explored = 0;
+    let mut kills = 0;
+    while count(&ctx.bot, &item) < start + n {
+        ctx.alive()?;
+        let me = ctx.bot.state().player.position.clone();
+        let target = ctx.bot.state().entities.nearest(&me, |e| mobs.contains(&e.kind.as_str()) && e.distance_sq(&me) < 80.0 * 80.0).map(|e| (e.runtime_id, e.feet()));
+        let Some((target, at)) = target else {
+            explored += 1;
+            if explored > 8 {
+                return Err(SkillError::NotFound(format!("no {} about", mobs.iter().map(|m| short(m)).collect::<Vec<_>>().join(" or "))));
+            }
+            explore(ctx).await?;
+            continue;
+        };
+        ctx.doing = format!("hunt {} for {}", short(mobs[0]), short(&item));
+        let goal = Goal::Near([at.x.floor() as i32, at.y.floor() as i32, at.z.floor() as i32], 2.5);
+        let mut opts = crate::ctx::walk_opts();
+        opts.give_up_ticks = Some(200);
+        match ctx.walk_with(goal, opts).await {
+            Err(e) if e.fatal() => return Err(e),
+            _ => {}
+        }
+        let last = ctx.entity(target).map(|e| e.feet());
+        ctx.fight(target).await?;
+        if ctx.entity(target).is_none() {
+            kills += 1;
+            if let Some(p) = last {
+                collect(ctx, [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32]).await?;
+            }
+        }
+        if kills > n * 4 + 8 {
+            return Err(SkillError::Failed(format!("{kills} kills and still short of {}", short(&item))));
+        }
+    }
+    Ok(())
+}
+
+/// Holds the best tool of a kind, if any.
+pub async fn equip_best(ctx: &mut Ctx, kind: &str) {
+    let best = planner::owned_all(&ctx.bot).into_iter().filter_map(|(n, _)| knowledge::tool(&n).filter(|(k, _)| *k == kind).map(|(_, t)| (t, n))).max();
+    if let Some((_, name)) = best
+        && ctx.bot.state().held_item().network_id != ctx.bot.state().items.id(&name).unwrap_or(-1)
+    {
+        let _ = hold(ctx, &name).await;
+    }
+}
+
+/// Wears the best armor and a shield the bag has.
+pub async fn equip_armor(ctx: &mut Ctx) -> SkillResult {
+    let dest = [Destination::Head, Destination::Chest, Destination::Legs, Destination::Feet];
+    for slot in 0..4 {
+        let worn = ctx.bot.state().inventory.armor.get(slot).and_then(|s| ctx.bot.state().item_name(s)).and_then(knowledge::armor).map_or(0, |(_, t)| t);
+        let best = ctx.bot.state().inventory.main.iter().filter_map(|s| ctx.bot.state().item_name(s)).filter_map(|n| knowledge::armor(n).filter(|(s, t)| *s == slot && *t > worn).map(|(_, t)| (t, n.to_owned()))).max();
+        if let Some((_, name)) = best
+            && let Some(from) = ctx.bot.find_item(&name)
+        {
+            ctx.bot.equip(from, dest[slot]).await?;
+            ctx.wait(2).await?;
+        }
+    }
+    let offhand = ctx.bot.state().item_name(&ctx.bot.state().inventory.offhand).map(str::to_owned);
+    if offhand.as_deref() != Some("minecraft:shield")
+        && let Some(from) = ctx.bot.find_item("minecraft:shield")
+    {
+        ctx.bot.equip(from, Destination::OffHand).await?;
+    }
+    Ok(())
+}
+
+/// Whether the player owns (carries or wears) at least one of an item.
+pub fn owns(ctx: &Ctx, item: &str) -> bool {
+    count(&ctx.bot, item) > 0
+}
+
+/// Whether a log is about (for the status of the wood milestone).
+pub fn knows_logs(ctx: &Ctx) -> bool {
+    !ctx.scan.nearest(ctx.feet(), MINE_RANGE, is_log, |_| false).is_empty()
+}

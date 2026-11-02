@@ -78,10 +78,18 @@ impl Instance {
     /// Makes the instance's folder and starts its server; returns once it is up.
     pub async fn start(options: &ServerOptions) -> io::Result<Instance> {
         let template = cached_template(&options.template, &options.work)?;
-        let dir = std::path::absolute(options.work.join("instances").join(&options.name))?;
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir)?;
+        let instances = std::path::absolute(options.work.join("instances"))?;
+        // Earlier instances of the same name go (best effort: a file still held keeps one), and this one
+        // gets a folder of its own.
+        if let Ok(entries) = std::fs::read_dir(&instances) {
+            for e in entries.flatten() {
+                if e.file_name().to_string_lossy().starts_with(&format!("{}.", options.name)) {
+                    let _ = std::fs::remove_dir_all(e.path());
+                }
+            }
         }
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let dir = instances.join(format!("{}.{stamp}", options.name));
         replicate(&template, &dir, &template)?;
         let port = free_port_pair()?;
         write_properties(&dir, options, port)?;
@@ -129,7 +137,7 @@ impl Instance {
         // Without immediate sends RakNet holds each tick's packets for its next cycle, about 10 ms: lockstep
         // then runs near 100 ticks a second instead of well over 1000.
         match instance.lockstep_status().await {
-            Ok(Some(status)) if !status.contains("immediate sends on") => {
+            Ok(Some(status)) if !status.contains("immediate sends") => {
                 tracing::warn!(%status, "the lockstep plugin does not send immediately: about 100 ticks a second at most")
             }
             Ok(None) => tracing::warn!("the server has no lockstep plugin: it ticks in real time"),
