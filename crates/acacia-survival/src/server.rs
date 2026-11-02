@@ -56,12 +56,15 @@ pub struct ServerOptions {
 }
 
 impl ServerOptions {
-    /// Options from the environment: `ACACIA_LOCKSTEP_BDS` (required) and `ACACIA_SURVIVAL_WORK`
+    /// Options from the environment: `ACACIA_LOCKSTEP_BDS` (required without a pool) and `ACACIA_SURVIVAL_WORK`
     /// (default `target/survival`).
     pub fn from_env(name: &str, seed: i64) -> io::Result<Self> {
-        let template = std::env::var_os("ACACIA_LOCKSTEP_BDS")
-            .map(PathBuf::from)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "set ACACIA_LOCKSTEP_BDS to a BDS folder with the lockstep plugin"))?;
+        // (Not needed for a pool's server.)
+        let template = match std::env::var_os("ACACIA_LOCKSTEP_BDS") {
+            Some(t) => PathBuf::from(t),
+            None if Remote::pool_from_env().is_some() => PathBuf::new(),
+            None => return Err(io::Error::new(io::ErrorKind::NotFound, "set ACACIA_LOCKSTEP_BDS to a BDS folder with the lockstep plugin, or ACACIA_LOCKSTEP_POOL to a pool")),
+        };
         let work = std::env::var_os("ACACIA_SURVIVAL_WORK").map_or_else(|| PathBuf::from("target/survival"), PathBuf::from);
         Ok(Self { template, work, name: name.to_owned(), seed, difficulty: "normal".into(), level_type: "DEFAULT".into(), view_distance: 6, lockstep: true })
     }
