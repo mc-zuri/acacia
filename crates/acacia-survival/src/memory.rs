@@ -17,6 +17,13 @@ pub struct Death {
     pub cause: String,
 }
 
+/// A search's square spiral: round where, and the leg it is on.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Search {
+    pub start: Option<[i32; 3]>,
+    pub leg: u32,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Memory {
     /// Where the player respawns (its bed, else the world spawn it first stood on).
@@ -36,11 +43,12 @@ pub struct Memory {
     /// Strongholds whose portal cannot open (frames gone: a cave or another structure through it).
     #[serde(default)]
     pub broken_strongholds: Vec<[i32; 3]>,
-    /// Where the search for a fortress spirals round, and the next leg of it.
+    /// Each search's spiral (a fortress, a warped forest): where it goes round, and its next leg.
     #[serde(default)]
-    pub fortress_search_start: Option<[i32; 3]>,
+    pub searches: std::collections::HashMap<String, Search>,
+    /// A warped forest found (its nylium), where endermen are many.
     #[serde(default)]
-    pub fortress_search_leg: u32,
+    pub warped: Option<Place>,
     pub deaths: Vec<Death>,
     /// Milestones reached, in order.
     pub reached: Vec<String>,

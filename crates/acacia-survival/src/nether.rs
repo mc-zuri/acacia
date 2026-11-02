@@ -267,51 +267,74 @@ pub async fn find_fortress(ctx: &mut Ctx) -> SkillResult<[i32; 3]> {
     if let Some(f) = ctx.memory.fortress.filter(|f| f.dimension == NETHER) {
         return Ok(f.at);
     }
-    // The spiral goes on from where the last search left it (round the same start), not over the
-    // ground it has seen already.
-    // A spiral searched to its end: a new one round where the player is now, over ground it has not seen.
-    if ctx.memory.fortress_search_leg >= 24 {
-        ctx.memory.fortress_search_start = Some(ctx.feet());
-        ctx.memory.fortress_search_leg = 0;
-        ctx.say("fortress search: a new spiral round here");
+    let p = spiral_find(ctx, "fortress", |b| short(b) == "nether_brick").await?;
+    ctx.memory.fortress = Some(Place { at: p, dimension: NETHER });
+    Ok(p)
+}
+
+/// A warped forest (its nylium): where the nether's endermen are many.
+pub async fn find_warped_forest(ctx: &mut Ctx) -> SkillResult<[i32; 3]> {
+    if let Some(f) = ctx.memory.warped.filter(|f| f.dimension == NETHER) {
+        return Ok(f.at);
     }
-    let start = *ctx.memory.fortress_search_start.get_or_insert(ctx.feet());
-    let first = ctx.memory.fortress_search_leg;
-    for leg in first..first + 8 {
-        if leg >= 24 {
-            break;
+    let p = spiral_find(ctx, "warped forest", |b| short(b) == "warped_nylium").await?;
+    ctx.memory.warped = Some(Place { at: p, dimension: NETHER });
+    Ok(p)
+}
+
+/// Looks for a block the index keeps in a square spiral of growing legs, walking each leg and
+/// tunnelling on where the walk stops short. The spiral goes on from where the last search for the same
+/// thing left it (round the same start), not over ground it has seen; at its end a new one starts round
+/// where the player is. Eight legs a call: a call that finds nothing pauses the stage (Interrupted),
+/// it does not fail it.
+async fn spiral_find(ctx: &mut Ctx, what: &str, target: fn(&str) -> bool) -> SkillResult<[i32; 3]> {
+    let found = |ctx: &Ctx| ctx.scan.nearest(ctx.feet(), 160, |b| target(b), |_| false).first().map(|(p, _)| *p);
+    let here = ctx.feet();
+    let state = ctx.memory.searches.entry(what.to_owned()).or_default();
+    if state.leg >= 24 {
+        state.start = None;
+        state.leg = 0;
+    }
+    let start = *state.start.get_or_insert(here);
+    let first = state.leg;
+    if first == 0 {
+        ctx.say(&format!("{what} search: a spiral round {} {}", start[0], start[2]));
+    }
+    for leg in first..(first + 8).min(24) {
+        if let Some(s) = ctx.memory.searches.get_mut(what) {
+            s.leg = leg + 1;
         }
-        ctx.memory.fortress_search_leg = leg + 1;
-        if let Some((p, _)) = ctx.scan.nearest(ctx.feet(), 160, |b| short(b) == "nether_brick", |_| false).first() {
-            ctx.memory.fortress = Some(Place { at: *p, dimension: NETHER });
-            ctx.say(&format!("fortress found at {} {} {}", p[0], p[1], p[2]));
-            return Ok(*p);
+        if let Some(p) = found(ctx) {
+            ctx.say(&format!("{what} found at {} {} {}", p[0], p[1], p[2]));
+            return Ok(p);
         }
-        // A square spiral of growing legs.
         let reach = 96 * (leg as i32 / 2 + 1);
         let (dx, dz) = [(1, 0), (0, 1), (-1, 0), (0, -1)][leg as usize % 4];
-        let goal = Goal::XZ(start[0] + dx * reach, start[2] + dz * reach);
-        ctx.doing = format!("look for a fortress ({goal:?})");
-        match ctx.walk(goal).await {
+        let (gx, gz) = (start[0] + dx * reach, start[2] + dz * reach);
+        ctx.doing = format!("look for a {what} (XZ({gx}, {gz}))");
+        match ctx.walk(Goal::XZ(gx, gz)).await {
             Err(e) if e.fatal() => return Err(e),
             _ => {}
         }
-        // Stopped well short (lava, cliffs): on by tunnel.
-        let (gx, gz) = (start[0] + dx * reach, start[2] + dz * reach);
+        // Stopped well short (lava, cliffs): on by tunnel, until it is in sight.
         let here = ctx.feet();
         let short_by = (((gx - here[0]).pow(2) + (gz - here[2]).pow(2)) as f32).sqrt();
         if short_by > 64.0 {
-            let fortress_seen = |ctx: &Ctx| !ctx.scan.nearest(ctx.feet(), 160, |b| short(b) == "nether_brick", |_| false).is_empty();
-            match skills::tunnel_toward(ctx, gx, gz, 400, fortress_seen).await {
+            let seen = move |ctx: &Ctx| !ctx.scan.nearest(ctx.feet(), 160, |b| target(b), |_| false).is_empty();
+            match skills::tunnel_toward(ctx, gx, gz, 400, seen).await {
                 Err(e) if e.fatal() => return Err(e),
                 Err(e) => ctx.note_error(&e),
                 Ok(n) => ctx.say(&format!("tunnelled {n} blocks towards {gx} {gz} (the walk stopped {short_by:.0} short)")),
             }
         }
     }
-    // Searching still (the spiral goes on, a new one after it): no failure of the stage, a pause in it.
-    ctx.say(&format!("no fortress yet after {} legs of the search", ctx.memory.fortress_search_leg));
-    Err(SkillError::Interrupted("searching for a fortress"))
+    if let Some(p) = found(ctx) {
+        ctx.say(&format!("{what} found at {} {} {}", p[0], p[1], p[2]));
+        return Ok(p);
+    }
+    let legs = ctx.memory.searches.get(what).map_or(0, |s| s.leg);
+    ctx.say(&format!("no {what} yet after {legs} legs of the search"));
+    Err(SkillError::Interrupted("searching"))
 }
 
 /// Fights mobs of a kind about a spot (a spawner) for an item.
@@ -721,6 +744,39 @@ pub async fn ender_pearls(ctx: &mut Ctx, n: u32) -> SkillResult {
     }
     // Endermen keep to the warped forests down here, and spawn wherever it is dark up there: hunted
     // in the overworld.
+    // In the nether: its warped forests, where endermen come in crowds, by day as by night; searched
+    // for two rounds of the spiral before the overworld's nights are tried.
+    if ctx.dimension() == NETHER && ctx.memory.searches.get("warped forest").is_none_or(|s| s.leg < 16 || ctx.memory.warped.is_some()) {
+        let forest = find_warped_forest(ctx).await?;
+        ctx.doing = format!("to the warped forest at {} {} {}", forest[0], forest[1], forest[2]);
+        match ctx.walk(Goal::Near(forest, 6.0)).await {
+            Err(e) if e.fatal() => return Err(e),
+            Err(_) => {
+                skills::tunnel_toward(ctx, forest[0], forest[2], 200, |_| false).await?;
+            }
+            Ok(()) => {}
+        }
+        for _ in 0..30 {
+            let have = count(&ctx.bot, "ender_pearl");
+            if have >= n {
+                return Ok(());
+            }
+            let before = ctx.tick();
+            match skills::hunt(ctx, &["minecraft:enderman"], "ender_pearl", n - have).await {
+                Err(e) if e.fatal() => return Err(e),
+                Err(_) | Ok(()) => {}
+            }
+            if ctx.tick() < before + 20 {
+                ctx.wait(20).await?;
+            }
+        }
+        let line = format!("pearls: {} of {n} in the warped forest", count(&ctx.bot, "ender_pearl"));
+        ctx.say(&line);
+        if count(&ctx.bot, "ender_pearl") >= n {
+            return Ok(());
+        }
+        return Err(SkillError::Interrupted("hunting endermen"));
+    }
     if ctx.dimension() == NETHER {
         ctx.say("pearls: back to the overworld, where endermen walk at night");
         to_overworld(ctx).await?;

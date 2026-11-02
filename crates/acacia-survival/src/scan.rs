@@ -22,7 +22,7 @@ pub fn wanted(name: &str) -> bool {
         || matches!(
             n,
             "crafting_table" | "furnace" | "lit_furnace" | "chest" | "lava" | "flowing_lava" | "obsidian" | "reeds" | "portal"
-                | "end_portal_frame" | "end_portal" | "mob_spawner" | "nether_brick" | "ancient_debris" | "crying_obsidian"
+                | "end_portal_frame" | "end_portal" | "mob_spawner" | "nether_brick" | "warped_nylium" | "ancient_debris" | "crying_obsidian"
                 | "bedrock" | "end_gateway"
         )
 }
