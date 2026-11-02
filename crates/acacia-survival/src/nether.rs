@@ -695,7 +695,16 @@ pub async fn blaze_rods(ctx: &mut Ctx, n: u32) -> SkillResult {
     let spot = match spawner {
         Some(p) => p,
         None => {
-            ctx.walk(Goal::Near(fortress, 4.0)).await?;
+            // To the fortress; a tunnel when no walk gets there (its bricks behind netherrack, over lava).
+            match ctx.walk(Goal::Near(fortress, 4.0)).await {
+                Err(e) if e.fatal() => return Err(e),
+                Err(e) => {
+                    ctx.say(&format!("to the fortress: {e}; tunnelling"));
+                    let spawner_seen = |ctx: &Ctx| !ctx.scan.nearest(ctx.feet(), 64, |b| short(b) == "mob_spawner", |_| false).is_empty();
+                    skills::tunnel_toward(ctx, fortress[0], fortress[2], 200, spawner_seen).await?;
+                }
+                Ok(()) => {}
+            }
             ctx.scan.nearest(ctx.feet(), 96, |b| short(b) == "mob_spawner", |_| false).first().map_or(fortress, |(p, _)| *p)
         }
     };
