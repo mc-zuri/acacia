@@ -26,6 +26,13 @@ pub fn solid(ctx: &Ctx, p: [i32; 3]) -> bool {
     ctx.bot.block_state(p).is_some_and(|s| !s.is_air() && !s.is_liquid() && !s.boxes.is_empty())
 }
 
+/// What a placed block takes the place of: plants and thin layers.
+pub fn replaceable(ctx: &Ctx, p: [i32; 3]) -> bool {
+    ctx.bot.block_name(p).is_some_and(|b| {
+        matches!(short(b), "short_grass" | "tall_grass" | "fern" | "large_fern" | "leaf_litter" | "snow_layer" | "deadbush" | "dead_bush" | "vine" | "short_dry_grass" | "tall_dry_grass" | "bush")
+    })
+}
+
 pub fn air(ctx: &Ctx, p: [i32; 3]) -> bool {
     ctx.bot.block_state(p).is_some_and(|s| s.is_air())
 }
@@ -34,9 +41,17 @@ pub fn air(ctx: &Ctx, p: [i32; 3]) -> bool {
 /// keep, a look at the blocks around.
 fn candidates(ctx: &Ctx, pred: fn(&str) -> bool) -> Vec<[i32; 3]> {
     let feet = ctx.feet();
-    let indexed = ctx.scan.nearest(feet, MINE_RANGE, pred, |p| ctx.avoided(p));
+    // The index as it stood when the chunk was read; a block dug since (by the player, a creeper) is
+    // looked at as it is now, where its chunk is in view.
+    let indexed: Vec<[i32; 3]> = ctx
+        .scan
+        .nearest(feet, MINE_RANGE, pred, |p| ctx.avoided(p))
+        .into_iter()
+        .map(|(p, _)| p)
+        .filter(|p| ctx.bot.block_name(*p).is_none_or(pred))
+        .collect();
     if !indexed.is_empty() {
-        return indexed.into_iter().map(|(p, _)| p).collect();
+        return indexed;
     }
     let mut out = Vec::new();
     for dx in -LOCAL_RANGE..=LOCAL_RANGE {
@@ -684,8 +699,9 @@ pub async fn place_near(ctx: &mut Ctx, item: &str) -> SkillResult<[i32; 3]> {
                 for dy in -1..=2i32 {
                     let cell = [feet[0] + dx, feet[1] + dy, feet[2] + dz];
                     // Not where the player stands.
-                    // Air or water (a station goes down under water as well; the player stood in it).
-                    let open = ctx.bot.block_state(cell).is_some_and(|s| s.is_air() || (s.is_liquid() && !s.name.contains("lava")));
+                    // Air, water (a station goes down under water as well; the player stood in it), or what
+                    // a placed block replaces (grass, leaf litter, a snow layer).
+                    let open = ctx.bot.block_state(cell).is_some_and(|s| s.is_air() || (s.is_liquid() && !s.name.contains("lava"))) || replaceable(ctx, cell);
                     if dx == 0 && dz == 0 && (dy == 0 || dy == 1) || !open {
                         continue;
                     }
@@ -715,13 +731,14 @@ pub async fn place_near(ctx: &mut Ctx, item: &str) -> SkillResult<[i32; 3]> {
             }
             ctx.alive()?;
         }
-        // No room: dig a cell out beside the feet.
+        // No room: dig a cell out beside the feet (a plant or a layer in it broken too).
         let dirs = [(1, 0), (0, 1), (-1, 0), (0, -1)];
         let (dx, dz) = dirs[attempt % 4];
         let cell = [feet[0] + dx, feet[1], feet[2] + dz];
-        if solid(ctx, cell) && ctx.bot.block_name(cell).is_some_and(|b| short(b) != "bedrock") {
+        if !air(ctx, cell) && ctx.bot.block_name(cell).is_some_and(|b| short(b) != "bedrock" && !b.contains("lava") && !b.contains("water")) {
             let _ = dig(ctx, cell).await;
         }
+        ctx.wait(2).await?;
     }
     Err(SkillError::Failed(format!("no room to place {}", short(item))))
 }
@@ -875,7 +892,11 @@ pub async fn craft(ctx: &mut Ctx, item: &str, n: u32, table: bool) -> SkillResul
     match crate::ctx::bounded(ctx.bot.craft(&item, n, at)).await {
         Ok(_) => Ok(()),
         Err(e) => {
-            if let Some(p) = at {
+            // The table given up on a while only when it was the table (out of reach, gone); short of an
+            // ingredient, another table would fail the same.
+            if let Some(p) = at
+                && !e.to_string().contains("missing ingredients")
+            {
                 ctx.avoid_for(p, 600);
             }
             Err(SkillError::Failed(format!("craft {}: {e}", short(&item))))
