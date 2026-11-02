@@ -19,6 +19,8 @@ const LOCAL_RANGE: i32 = 10;
 const AVOID_TICKS: u64 = 6000;
 /// How far a station counts as at hand.
 const STATION_RANGE: i32 = 24;
+/// How far off a station the player placed before is walked back to rather than another made.
+const REUSE_RANGE: i32 = 64;
 
 pub fn solid(ctx: &Ctx, p: [i32; 3]) -> bool {
     ctx.bot.block_state(p).is_some_and(|s| !s.is_air() && !s.is_liquid() && !s.boxes.is_empty())
@@ -566,6 +568,19 @@ pub async fn station(ctx: &mut Ctx, name: &str) -> SkillResult<[i32; 3]> {
     let lit = format!("minecraft:lit_{}", short(&name));
     let known = ctx.scan.nearest(feet, STATION_RANGE, |b| b == "minecraft:crafting_table" || b.ends_with("furnace"), |p| ctx.avoided(p));
     if let Some((p, _)) = known.into_iter().find(|(_, b)| *b == name || *b == lit) {
+        return Ok(p);
+    }
+    // One it placed before, a walk off (its home's, the last place it worked): gone back to, not another
+    // made. Only one still standing there (the block itself, when its chunk is in view) and not given up on.
+    let dimension = ctx.dimension();
+    let placed = if short(&name) == "crafting_table" { &ctx.memory.tables } else { &ctx.memory.furnaces };
+    let back = placed
+        .iter()
+        .filter(|p| p.dimension == dimension && crate::scan::dist2(p.at, feet) <= REUSE_RANGE * REUSE_RANGE && !ctx.avoided(p.at))
+        .filter(|p| ctx.bot.block_name(p.at).is_none_or(|b| b == name || b == lit))
+        .min_by_key(|p| crate::scan::dist2(p.at, feet))
+        .map(|p| p.at);
+    if let Some(p) = back {
         return Ok(p);
     }
     planner::obtain(ctx, &name, 1).await?;
