@@ -39,6 +39,12 @@ pub fn air(ctx: &Ctx, p: [i32; 3]) -> bool {
 
 /// Blocks matching `pred` near the player, nearest first: from the index, or for blocks it does not
 /// keep, a look at the blocks around.
+/// A block at a lake's or the sea's bottom (water in the three over it): no way down to it but a swim, and
+/// the walks to it get no nearer for good.
+fn under_water(ctx: &Ctx, p: [i32; 3]) -> bool {
+    (1..=3).any(|d| ctx.bot.block_name([p[0], p[1] + d, p[2]]).is_some_and(|b| b.contains("water")))
+}
+
 fn candidates(ctx: &Ctx, pred: fn(&str) -> bool) -> Vec<[i32; 3]> {
     let feet = ctx.feet();
     // The index as it stood when the chunk was read; a block dug since (by the player, a creeper) is
@@ -48,7 +54,7 @@ fn candidates(ctx: &Ctx, pred: fn(&str) -> bool) -> Vec<[i32; 3]> {
         .nearest(feet, MINE_RANGE, pred, |p| ctx.avoided(p))
         .into_iter()
         .map(|(p, _)| p)
-        .filter(|p| ctx.bot.block_name(*p).is_none_or(pred))
+        .filter(|p| ctx.bot.block_name(*p).is_none_or(pred) && !under_water(ctx, *p))
         .collect();
     if !indexed.is_empty() {
         return indexed;
@@ -58,7 +64,7 @@ fn candidates(ctx: &Ctx, pred: fn(&str) -> bool) -> Vec<[i32; 3]> {
         for dy in -LOCAL_RANGE / 2..=LOCAL_RANGE / 2 {
             for dz in -LOCAL_RANGE..=LOCAL_RANGE {
                 let p = [feet[0] + dx, feet[1] + dy, feet[2] + dz];
-                if ctx.bot.block_name(p).is_some_and(pred) && !ctx.avoided(p) {
+                if ctx.bot.block_name(p).is_some_and(pred) && !ctx.avoided(p) && !under_water(ctx, p) {
                     out.push(p);
                 }
             }
