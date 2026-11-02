@@ -102,8 +102,18 @@ pub async fn mine_for(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&
                 // Unreachable time after time: shut in where it stands (a cave pocket, water). Out by
                 // exploring (which tunnels where no walk goes), then on with the mining.
                 if matches!(e, SkillError::NoPath(_)) && failures % 3 == 0 && failures < 8 {
-                    ctx.say(&format!("mining: {failures} targets out of reach from {:?}; out to look elsewhere", ctx.feet()));
-                    explore(ctx).await?;
+                    // Far above the ore: down to its depth first, where the way to it is short (a search
+                    // from the surface to ore a hundred blocks off and deep gives up).
+                    match source.depth {
+                        Some(y) if ctx.feet()[1] > y + 8 && ctx.dimension() == 0 => {
+                            ctx.say(&format!("mining: {failures} targets out of reach from {:?}; down to y {y} first", ctx.feet()));
+                            dig_down(ctx, y).await?;
+                        }
+                        _ => {
+                            ctx.say(&format!("mining: {failures} targets out of reach from {:?}; out to look elsewhere", ctx.feet()));
+                            explore(ctx).await?;
+                        }
+                    }
                     continue;
                 }
                 if failures >= 8 {
