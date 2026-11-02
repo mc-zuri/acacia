@@ -1,4 +1,3 @@
-use tokio::time::Instant;
 
 use super::geometry::{entity_aims, entity_distance, ENTITY_REACH};
 use super::wire::{self, SwingSource};
@@ -12,7 +11,7 @@ impl Bot {
     /// `NotPossible` beyond [`ENTITY_REACH`] from the eye, `NotVisible` when blocks hide it.
     pub async fn attack(&mut self, runtime_id: u64) -> Result<(), ActionError> {
         self.stop_mining();
-        if let Some(wait) = self.reflexes.attack_ready.and_then(|t| t.checked_duration_since(Instant::now())) {
+        if let Some(wait) = self.reflexes.attack_ready.and_then(|t| t.checked_duration_since(self.now())) {
             self.pause(wait).await?;
         }
         self.use_on_entity(runtime_id, true).await
@@ -53,7 +52,7 @@ impl Bot {
         tracing::debug!(runtime_id, attack, ?hit, eye = ?self.eye_position(), "entity click");
         if attack {
             self.swing_from(Some(SwingSource::Attack));
-            self.reflexes.attack_ready = Some(Instant::now() + self.human.between(ATTACK_GAP));
+            self.reflexes.attack_ready = Some(self.now() + self.human.between(ATTACK_GAP));
         }
         self.client.send(&wire::use_on_entity(self.hand(), runtime_id, attack, hit));
         if !attack {

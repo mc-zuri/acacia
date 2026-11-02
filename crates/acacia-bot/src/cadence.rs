@@ -153,6 +153,13 @@ impl Ticker {
         Instant::now() >= self.start + self.next.at
     }
 
+    /// Starts the schedule again from now, after a stretch the ticks did not follow it (lockstep).
+    pub fn resync(&mut self) {
+        self.start = Instant::now();
+        self.cadence = Cadence::with_scale(seed(), tick_scale());
+        self.next = self.cadence.next(Duration::ZERO);
+    }
+
     /// A frame hitch: the next firing comes `pause` later and carries two ticks, as vanilla's do.
     pub fn stall(&mut self, pause: Duration) {
         self.next.at += scaled(pause);

@@ -11,6 +11,7 @@ use crate::governor::Governor;
 use crate::human::Human;
 use crate::interact::closing::PendingClose;
 use crate::lag::LagLine;
+use crate::lockstep::Lockstep;
 use crate::items::RequestIds;
 use crate::movement::{Controls, Idle, Movement};
 use crate::prediction_sync::PredictionSync;
@@ -27,6 +28,14 @@ use crate::BotConfig;
 
 mod dimension;
 mod tick;
+
+/// A vanilla tick of game time ([`Bot::now`]).
+const GAME_TICK: Duration = Duration::from_millis(50);
+
+/// Columns around the player a gated tick waits for.
+const TERRAIN_RADIUS: i32 = 4;
+/// How often a tick held for terrain looks again.
+const TERRAIN_POLL: Duration = Duration::from_millis(2);
 
 /// One unit of work done by [`Bot::step`].
 pub(crate) enum Step {
@@ -79,6 +88,13 @@ pub struct Bot {
     pub(crate) in_flight: crate::interact::pipeline::Pipeline<crate::interact::pipeline::StackUndo>,
     lag: Option<LagLine>,
     pub(crate) cancel: crate::cancel::CancelState,
+    lockstep: Lockstep,
+    /// Client ticks run since the connection.
+    ticks: u64,
+    /// Game time ([`Bot::now`]): 50 ms a tick while gated, never behind the wall clock otherwise.
+    game: tokio::time::Instant,
+    /// Background work a gated tick waits for (path searches).
+    pub(crate) busy: crate::lockstep::Busy,
 }
 
 impl Bot {
@@ -91,6 +107,9 @@ impl Bot {
         tracked = WorldTracker::PACKETS.iter().fold(tracked, |f, &id| f.with(id));
         let mode = if config.physics { Movement::PACKETS } else { SubChunkRequester::PACKETS };
         tracked = mode.iter().fold(tracked, |f, &id| f.with(id));
+        if config.lockstep {
+            tracked = tracked.with(<acacia_client::proto::packets::ScriptMessage as acacia_client::proto::Packet>::ID);
+        }
         if config.physics && config.record.is_some() {
             tracked = trace::ANALYSIS_PACKETS.iter().fold(tracked, |f, &id| f.with(id));
         }
@@ -151,6 +170,10 @@ impl Bot {
             in_flight: Default::default(),
             lag: config.lag.map(LagLine::new),
             cancel: Default::default(),
+            lockstep: Lockstep::new(config.lockstep),
+            ticks: 0,
+            game: tokio::time::Instant::now(),
+            busy: Default::default(),
         })
     }
 
@@ -164,6 +187,39 @@ impl Bot {
         if let Some(r) = &mut self.recorder {
             r.write(&trace::Event::Mark(label.to_owned()));
         }
+    }
+
+    /// Where the bot is with the server's lockstep gate ([`BotConfig::lockstep`]).
+    pub fn lockstep(&self) -> crate::LockstepState {
+        self.lockstep.state()
+    }
+
+    /// The server's level tick in its last lockstep `ended`, and the ticks the bot ran gated.
+    pub fn lockstep_ticks(&self) -> (u64, u64) {
+        (self.lockstep.level_tick, self.lockstep.gated_ticks)
+    }
+
+    /// Game time: the wall clock, except while lockstep gates the ticks, when it runs 50 ms a tick
+    /// (and stands still between ticks) however fast they come. Waits meant in game time (an action's
+    /// timeout, a human pause between clicks) read it, so a gated bot waits as many ticks as a real-time
+    /// one would.
+    pub(crate) fn now(&self) -> tokio::time::Instant {
+        if self.lockstep.gating() { self.game } else { self.game.max(tokio::time::Instant::now()) }
+    }
+
+    pub(crate) fn lockstep_gating(&self) -> bool {
+        self.lockstep.gating()
+    }
+
+    /// Lockstep timing so far: the bot's part (from each `ended` to its next `start`) and the server's
+    /// (from each `start` to its `ended`), summed over the gated ticks.
+    pub fn lockstep_timing(&self) -> (std::time::Duration, std::time::Duration) {
+        (self.lockstep.turnaround, self.lockstep.round_trip)
+    }
+
+    /// Client ticks run since the connection, gated or not.
+    pub fn ticks(&self) -> u64 {
+        self.ticks
     }
 
     pub fn client(&self) -> &Client {
@@ -238,21 +294,69 @@ impl Bot {
             return Some(Step::Packet(packet));
         }
         // A queued event with no tick due skips the select!, whose tick timer was registered and cleared per packet.
+        if self.lockstep.check(tokio::time::Instant::now()) {
+            self.ticker.resync();
+        }
+        let gating = self.lockstep.gating();
+        // Gated, the next tick runs once the server's last is done: every packet of that tick came
+        // before its `ended`, so they are all applied first.
+        if gating && self.lockstep.granted() {
+            if (self.busy.idle() && self.terrain_settled()) || self.lockstep.held_too_long(tokio::time::Instant::now()) {
+                self.run_ticks(1);
+                return Some(Step::Tick);
+            }
+            // Holding for terrain or a search: packets, or a look again in a moment.
+            return tokio::select! {
+                event = self.client.recv() => self.on_event(event?),
+                _ = tokio::time::sleep(TERRAIN_POLL) => Some(Step::Idle),
+            };
+        }
         if self.lag.is_none()
-            && !self.ticker.due()
+            && (gating || !self.ticker.due())
             && let Some(event) = self.client.try_recv()
         {
             return self.on_event(event);
         }
         let lagged = self.lag.as_ref().and_then(LagLine::next_at);
+        let deadline = self.lockstep.deadline();
         tokio::select! {
             event = self.client.recv() => self.on_event(event?),
             // In an async block: select! builds a disabled branch's future too, and a bare sleep looks up the timer.
             _ = async { tokio::time::sleep_until(lagged.unwrap_or_else(tokio::time::Instant::now)).await }, if lagged.is_some() => Some(Step::Idle),
-            ticks = self.ticker.wait() => {
-                (0..ticks).for_each(|_| self.on_tick());
+            _ = async { tokio::time::sleep_until(deadline).await }, if gating => Some(Step::Idle),
+            ticks = self.ticker.wait(), if !gating => {
+                self.run_ticks(ticks);
                 Some(Step::Tick)
             }
+        }
+    }
+
+    /// Runs client ticks, each followed by its lockstep `start` when the server takes part.
+    fn run_ticks(&mut self, ticks: u32) {
+        for _ in 0..ticks {
+            self.on_tick();
+            self.ticks += 1;
+            self.game = if self.lockstep.gating() { self.game + GAME_TICK } else { self.game.max(tokio::time::Instant::now()) };
+            if let Some(start) = self.lockstep.ticked(tokio::time::Instant::now()) {
+                self.client.send(&start);
+            }
+        }
+    }
+
+    /// Moving bots under lockstep: the terrain around the player has come (see
+    /// [`WorldTracker::settled_around`]).
+    fn terrain_settled(&self) -> bool {
+        if self.movement.as_ref().is_none_or(|m| !m.is_started()) {
+            return true;
+        }
+        let p = &self.state.player.position;
+        self.world.as_ref().is_none_or(|w| w.settled_around(p.x, p.z, TERRAIN_RADIUS))
+    }
+
+    /// The player is in the world: ask for lockstep ticks if wanted.
+    pub(crate) fn lockstep_hello(&mut self) {
+        if let Some(hello) = self.lockstep.hello(tokio::time::Instant::now()) {
+            self.client.send(&hello);
         }
     }
 
@@ -307,6 +411,12 @@ impl Bot {
         self.auto_respawn(packet, was_alive);
         self.reflex_packet(packet);
         self.on_fetch_packet(packet);
+        if packet.id == <acacia_client::proto::packets::ScriptMessage as acacia_client::proto::Packet>::ID
+            && let Ok(message) = packet.decode::<acacia_client::proto::packets::ScriptMessage>()
+            && message.message_id == crate::lockstep::CHANNEL
+        {
+            self.lockstep.on_message(&message.data);
+        }
         self.events.on_packet(packet, &mut self.state, &mut self.pending);
     }
 }

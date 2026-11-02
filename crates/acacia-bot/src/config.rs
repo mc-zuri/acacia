@@ -40,6 +40,10 @@ pub struct BotConfig {
     pub mouse_input: bool,
     /// Hold back every server packet (tests and the lab only; default none).
     pub lag: Option<Lag>,
+    /// Ask the server for lockstep ticks (default: `ACACIA_LOCKSTEP=1`): a BDS with the lockstep plugin
+    /// then runs each tick only once the bot asks for it, and the bot runs its next one only once the
+    /// server's is done. A server without it never answers and the bot keeps its own clock.
+    pub lockstep: bool,
 }
 
 impl Default for BotConfig {
@@ -57,6 +61,7 @@ impl Default for BotConfig {
             strict: false,
             mouse_input: false,
             lag: None,
+            lockstep: std::env::var("ACACIA_LOCKSTEP").is_ok_and(|v| v == "1"),
         }
     }
 }

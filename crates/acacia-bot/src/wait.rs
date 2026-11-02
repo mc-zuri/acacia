@@ -74,9 +74,19 @@ impl Bot {
         timeout: Duration,
         mut check: impl FnMut(&Bot, &RawPacket) -> Option<T>,
     ) -> Result<T, ActionError> {
-        let deadline = tokio::time::Instant::now() + timeout;
+        // Game time: gated, the ticks keep coming (or the gate falls back to real time), so the deadline
+        // is checked as they do.
+        let deadline = self.now() + timeout;
         loop {
-            let progress = tokio::time::timeout_at(deadline, self.progress()).await.map_err(|_| ActionError::Timeout)??;
+            if self.now() >= deadline {
+                return Err(ActionError::Timeout);
+            }
+            let progress = if self.lockstep_gating() {
+                self.progress().await?
+            } else {
+                let left = deadline.saturating_duration_since(self.now());
+                tokio::time::timeout(left, self.progress()).await.map_err(|_| ActionError::Timeout)??
+            };
             if let Progress::Packet(packet) = progress {
                 let hit = check(self, &packet);
                 self.keep_for_caller(packet);
@@ -102,8 +112,16 @@ impl Bot {
         }
     }
 
-    /// Lets `ticks` movement ticks (50 ms each, `cadence::scaled`) pass while processing packets.
+    /// Lets `ticks` movement ticks pass while processing packets: that many gated ticks under lockstep,
+    /// else 50 ms each (`cadence::scaled`).
     pub async fn wait_ticks(&mut self, ticks: u32) -> Result<(), ActionError> {
+        if self.lockstep_gating() {
+            let until = self.ticks() + u64::from(ticks);
+            while self.ticks() < until {
+                self.progress().await?;
+            }
+            return Ok(());
+        }
         self.pause(crate::cadence::scaled(Duration::from_millis(50 * u64::from(ticks)))).await
     }
 

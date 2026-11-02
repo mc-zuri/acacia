@@ -11,7 +11,9 @@
 //! never need waiting for. An ack that never arrives wedges Geyser (no GUI command opens anything);
 //! closing the last window id again ([`Bot::close_window`]) unsticks it.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use tokio::time::Instant;
 
 use acacia_client::proto::packets::ContainerClose;
 use acacia_client::proto::types::{WindowID, WindowType};
@@ -58,17 +60,18 @@ impl Bot {
     /// advances the pending client close.
     pub(crate) fn on_container_close(&mut self, packet: &RawPacket) {
         let Ok(close) = packet.decode::<ContainerClose>() else { return };
+        let now = self.now();
         if close.server {
             self.client.send(&ContainerClose { server: false, ..close });
         }
-        if self.closing.as_mut().is_some_and(|c| c.on_close(&close, Instant::now())) {
+        if self.closing.as_mut().is_some_and(|c| c.on_close(&close, now)) {
             self.closing = None;
         }
     }
 
     /// The window id of a client close still settling (see the module docs).
     pub fn closing_window(&self) -> Option<i32> {
-        self.closing.filter(|c| c.settles_at() > Instant::now()).map(|c| c.window_id)
+        self.closing.filter(|c| c.settles_at() > self.now()).map(|c| c.window_id)
     }
 
     /// Waits until no client close is settling, so the next command cannot have its window closed
@@ -88,7 +91,7 @@ impl Bot {
 
     /// Sends a client close and tracks it until it settles; `tracked_id` is the id the server answers with.
     pub(crate) fn send_close(&mut self, tracked_id: i32, packet: ContainerClose) {
-        self.closing = Some(PendingClose::new(tracked_id, Instant::now()));
+        self.closing = Some(PendingClose::new(tracked_id, self.now()));
         self.client.send(&packet);
     }
 
@@ -102,7 +105,7 @@ impl Bot {
         loop {
             let Some(pending) = self.closing else { return Ok(true) };
             let until = pending.settles_at();
-            let now = Instant::now();
+            let now = self.now();
             if until <= now {
                 self.closing = None;
                 return Ok(pending.echoed.is_some());

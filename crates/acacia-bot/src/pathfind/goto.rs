@@ -192,8 +192,8 @@ pub(super) async fn step(pilot: &mut Pilot, bot: &mut Bot) -> (Result<NavStatus,
     };
     opts.hazards = perceive(pilot, &bot.state, movement, view, registry.as_ref());
     let terrain = Terrain::new(view, registry.as_ref()).with_hazards(opts.hazards.clone());
-    let (snapshot, reg) = (view.world().clone(), registry.clone());
-    let status = match pilot.drive(&terrain, movement, opts, &mut |job| job.spawn_blocking(snapshot.clone(), reg.clone())) {
+    let (snapshot, reg, busy) = (view.world().clone(), registry.clone(), bot.busy.clone());
+    let status = match pilot.drive(&terrain, movement, opts, &mut |job| job.spawn_counted(snapshot.clone(), reg.clone(), busy.clone())) {
         Ok(s) => s,
         Err(e) => return (Err(e), Worked::default()),
     };

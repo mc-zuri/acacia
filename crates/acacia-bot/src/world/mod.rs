@@ -63,6 +63,10 @@ pub struct WorldTracker {
     /// Chunk data that did not decode, for the bot to drain (strict mode reports it).
     pub(crate) rejected: Vec<Violation>,
     near: Option<Near>,
+    /// Sub-chunk requests sent and not answered yet.
+    awaiting: usize,
+    /// The server's chunk publisher: its centre column and radius in columns.
+    publisher: Option<(i32, i32, i32)>,
 }
 
 impl WorldTracker {
@@ -79,7 +83,7 @@ impl WorldTracker {
     ];
 
     pub fn new(server: String, shared: SharedWorlds) -> Self {
-        Self { server, shared, registry: None, ids: BlockIds::Runtime, view: None, blobs: Blobs::default(), outgoing: Vec::new(), rejected: Vec::new(), near: None }
+        Self { server, shared, registry: None, ids: BlockIds::Runtime, view: None, blobs: Blobs::default(), outgoing: Vec::new(), rejected: Vec::new(), near: None, awaiting: 0, publisher: None }
     }
 
     /// Idle bots: requests nothing (crate::subchunks does, like vanilla) and decodes only the columns
@@ -104,6 +108,25 @@ impl WorldTracker {
     pub fn knows_block(&self, x: i32, y: i32, z: i32) -> bool {
         self.view.as_ref().is_some_and(|v| v.chunk(x >> 4, z >> 4).is_some())
             && self.near.as_ref().is_none_or(|n| n.knows(x >> 4, y >> 4, z >> 4))
+    }
+
+    /// Whether the terrain around a position has come: no sub-chunk request is unanswered and every
+    /// column within `radius` of it (and inside the server's publisher radius) is loaded. Lockstep holds
+    /// its ticks for it: generated chunks come in wall time, however fast the ticks go.
+    pub fn settled_around(&self, x: f32, z: f32, radius: i32) -> bool {
+        if self.awaiting > 0 {
+            return false;
+        }
+        let Some(view) = &self.view else { return true };
+        let (cx, cz) = ((x.floor() as i32) >> 4, (z.floor() as i32) >> 4);
+        let radius = self.publisher.map_or(radius, |(_, _, r)| radius.min(r - 1));
+        (-radius..=radius).all(|dx| {
+            (-radius..=radius).all(|dz| {
+                let (x, z) = (cx + dx, cz + dz);
+                let published = self.publisher.is_none_or(|(px, pz, r)| (x - px).pow(2) + (z - pz).pow(2) <= (r - 1).pow(2));
+                !published || view.chunk(x, z).is_some()
+            })
+        })
     }
 
     /// The connection's blob store, for sections whose blobs it already held (blobs.rs).
@@ -131,6 +154,7 @@ impl WorldTracker {
             LevelChunk::ID => self.level_chunk(packet.decode()?),
             Subchunk::ID => {
                 let sc: Subchunk = packet.decode()?;
+                self.awaiting = self.awaiting.saturating_sub(1);
                 tracing::trace!(origin = ?sc.origin, entries = sc.entries.len(), results = ?sc.entries.iter().map(|e| e.result).collect::<Vec<_>>(), "sub-chunk response");
                 let Some(view) = &mut self.view else { return Ok(()) };
                 for e in sc.entries {
@@ -187,6 +211,7 @@ impl WorldTracker {
             }
             NetworkChunkPublisherUpdate::ID => {
                 let p: NetworkChunkPublisherUpdate = packet.decode()?;
+                self.publisher = Some((p.coordinates.x >> 4, p.coordinates.z >> 4, p.radius as i32 >> 4));
                 if let Some(view) = &mut self.view {
                     // +1 so chunks at the edge of the publisher radius are not dropped and re-sent.
                     view.retain_within(p.coordinates.x >> 4, p.coordinates.z >> 4, (p.radius as i32 >> 4) + 1);
@@ -209,6 +234,8 @@ impl WorldTracker {
         let world = self.shared.get_or_create((self.server.clone(), dimension), || World::new(registry, dimension, ids));
         self.view = Some(ChunkView::new(world));
         self.blobs.clear();
+        self.awaiting = 0;
+        self.publisher = None;
         if let Some(near) = &mut self.near {
             near.forget();
         }
@@ -239,6 +266,7 @@ impl WorldTracker {
                 view.insert_sub_chunk_limit(c.x, c.z, count as usize);
                 let requests = (0..count).map(|i| Vec3i8 { x: 0, y: (lowest + i) as i8, z: 0 }).collect();
                 self.outgoing.push(SubchunkRequest { dimension: c.dimension, requests, origin: Vec3li { x: c.x, y: 0, z: c.z } });
+                self.awaiting += 1;
             }
             // Layout from gophertunnel (unverified on BDS, which uses request mode): one blob per section,
             // bottom first, then the biome blob; the payload is border blocks + block entities.

@@ -68,6 +68,7 @@ impl Bot {
         }
         if step.after.contains(&SpawnPacket::Settled) {
             self.sync.spawned();
+            self.lockstep_hello();
         }
         step.after.into_iter().for_each(|p| spawn::send(&self.client, me, p));
         // The server is the source of an idle bot's position: nothing to wait for but its acknowledgement.
@@ -108,6 +109,7 @@ impl Bot {
             spawn::send(&self.client, self.state.player.runtime_entity_id, packet);
         }
         self.sync.spawned();
+        self.lockstep_hello();
     }
 
     fn physics_tick(&mut self) {

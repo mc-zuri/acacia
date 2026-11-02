@@ -34,8 +34,16 @@ impl SearchJob {
 
     /// Runs on tokio's blocking pool against `world` as it is while it runs.
     pub fn spawn_blocking(self, world: Arc<World>, registry: Arc<BlockRegistry>) -> Answer {
+        self.spawn_counted(world, registry, crate::lockstep::Busy::default())
+    }
+
+    /// [`Self::spawn_blocking`], counted in `busy` while it runs: a gated bot holds its ticks for it, as
+    /// the search takes wall time however fast the ticks go.
+    pub(crate) fn spawn_counted(self, world: Arc<World>, registry: Arc<BlockRegistry>, busy: crate::lockstep::Busy) -> Answer {
         let (tx, rx) = oneshot::channel();
+        let working = busy.start();
         tokio::task::spawn_blocking(move || {
+            let _working = working;
             // The receiver is gone when the goto was dropped or re-planned meanwhile.
             let terrain = Terrain::new(WorldBlocks::new(world), &registry).with_hazards(self.opts.hazards.clone());
             let _ = tx.send(self.run(&terrain));
