@@ -356,6 +356,7 @@ pub async fn farm(ctx: &mut Ctx, spot: [i32; 3], mobs: &[&str], item: &str, n: u
     let item = id(item);
     let start = count(&ctx.bot, &item);
     let mut idle = 0;
+    let mut shots: std::collections::HashMap<u64, (u32, Option<f32>)> = std::collections::HashMap::new();
     let mut visited: Vec<[i32; 3]> = vec![spot];
     let mut turn_tick = u64::MAX;
     let mut room_walks_failed = 0u32;
@@ -385,8 +386,23 @@ pub async fn farm(ctx: &mut Ctx, spot: [i32; 3], mobs: &[&str], item: &str, n: u
             Some((target, at)) => {
                 idle = 0;
                 ctx.doing = format!("fight {} for {} ({}/{n})", short(mobs[0]), short(&item), count(&ctx.bot, &item) - start);
-                if count(&ctx.bot, "bow") > 0 && count(&ctx.bot, "arrow") > 0 && (at.y - me.y).abs() > 2.0 {
-                    shoot(ctx, target).await?;
+                let high = (at.y - me.y).abs() > 2.0;
+                if high && count(&ctx.bot, "bow") > 0 && count(&ctx.bot, "arrow") > 0 {
+                    // High up: shot, on a clear arc only; one that six arrows have not hurt (it dodges, it
+                    // is behind a wall) is left alone a while for another.
+                    let health = ctx.entity(target).and_then(|e| e.health());
+                    let tries = shots.entry(target).or_insert((0, health));
+                    if tries.0 >= 6 && health.zip(tries.1).is_none_or(|(now, then)| now >= then) {
+                        ctx.left_alone.insert(target, ctx.tick() + 1200);
+                        ctx.say(&format!("left the {} alone: {} arrows and unhurt", short(mobs[0]), tries.0));
+                        continue;
+                    }
+                    if clear_shot(ctx, target) {
+                        tries.0 += 1;
+                        shoot(ctx, target).await?;
+                    } else {
+                        ctx.wait(10).await?;
+                    }
                 } else {
                     ctx.fight(target).await?;
                 }
