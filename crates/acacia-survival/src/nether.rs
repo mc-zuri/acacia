@@ -880,7 +880,7 @@ fn water_source(ctx: &Ctx, range: i32) -> Option<[i32; 3]> {
     let mut best: Option<([i32; 3], i32)> = None;
     for dx in -range..=range {
         for dz in -range..=range {
-            for dy in -6..=4 {
+            for dy in -12..=8 {
                 let p = [feet[0] + dx, feet[1] + dy, feet[2] + dz];
                 let still = ctx.bot.block_state(p).is_some_and(|s| short(s.name) == "water" && s.properties.contains("liquid_depth=0"));
                 if still && air(ctx, [p[0], p[1] + 1, p[2]]) && !ctx.avoided(p) {
@@ -897,8 +897,10 @@ fn water_source(ctx: &Ctx, range: i32) -> Option<[i32; 3]> {
 
 /// Fills the bag's bucket at water near (exploring for some if none is).
 pub async fn fill_bucket(ctx: &mut Ctx) -> SkillResult {
-    for _ in 0..6 {
-        let Some(w) = water_source(ctx, 24) else {
+    // Far and wide before giving up: a portal's casting needs it, and a dry stretch (jungle, desert) can
+    // have none for a hundred blocks.
+    for _ in 0..12 {
+        let Some(w) = water_source(ctx, 48) else {
             skills::explore(ctx).await?;
             continue;
         };
