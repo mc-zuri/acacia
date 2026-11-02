@@ -278,8 +278,9 @@ pub async fn hide_and_heal(ctx: &mut Ctx, until: f32) -> SkillResult {
     let mut placed: Vec<[i32; 3]> = Vec::new();
     let result = async {
         let feet = ctx.feet();
+        // All eight round it, at both heights: a mob reaches in across an open corner.
         for dy in [0, 1] {
-            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
                 let cell = [feet[0] + dx, feet[1] + dy, feet[2] + dz];
                 if !solid(ctx, cell) && fill(ctx, cell).await.is_ok() {
                     placed.push(cell);
