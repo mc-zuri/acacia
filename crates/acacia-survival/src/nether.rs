@@ -381,8 +381,13 @@ pub async fn farm(ctx: &mut Ctx, spot: [i32; 3], mobs: &[&str], item: &str, n: u
                     }
                     None => ctx.feet(),
                 };
-                let off_level = spawner.is_some_and(|sp| (ctx.feet()[1] - sp[1]).abs() > 2);
-                if crate::scan::dist2(ctx.feet(), goal) > 36 || off_level {
+                // A spawner works with a player within 16 of it: near enough is near enough (a walk to a
+                // cell in its room that will not come kept the player walking, nothing spawning).
+                let near = match spawner {
+                    Some(sp) => crate::scan::dist2(ctx.feet(), sp) <= 12 * 12 && (ctx.feet()[1] - sp[1]).abs() <= 6,
+                    None => crate::scan::dist2(ctx.feet(), goal) <= 36,
+                };
+                if !near {
                     ctx.doing = format!("{} at {} {} {}", if spawner.is_some() { "to the spawner" } else { "round the fortress" }, goal[0], goal[1], goal[2]);
                     let mut opts = crate::ctx::walk_opts();
                     opts.give_up_ticks = Some(300);
