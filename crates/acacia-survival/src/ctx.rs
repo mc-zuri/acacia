@@ -589,6 +589,11 @@ impl Ctx {
             }
             self.alive()?;
             self.night_check()?;
+            // Stuck meanwhile: the walk ends with it (a walk ticks by itself, not by `step`).
+            if let Some(why) = &self.stuck {
+                self.bot.stop_pathing();
+                return Err(SkillError::Stuck(why.clone()));
+            }
             if self.short_of_air() {
                 self.breathe().await?;
                 nav = Navigator::new(goal.clone(), opts.clone());
