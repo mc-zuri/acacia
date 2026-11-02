@@ -548,6 +548,21 @@ pub async fn explore(ctx: &mut Ctx) -> SkillResult {
             return Ok(());
         }
     }
+    // Every walk refused where a way plainly opens (the pathfinder sees none): a step by hand, then a
+    // walk on from there.
+    if matches!(nudge(ctx).await, Ok(true)) {
+        let here = ctx.feet();
+        let (x, z) = (here[0] + (here[0] - start[0]) * 24, here[2] + (here[2] - start[2]) * 24);
+        let mut opts = crate::ctx::walk_opts();
+        opts.give_up_ticks = Some(600);
+        match ctx.walk_with(Goal::XZ(x, z), opts).await {
+            Err(e) if e.fatal() => return Err(e),
+            _ => {}
+        }
+        if crate::scan::dist2(ctx.feet(), start) >= 6 * 6 {
+            return Ok(());
+        }
+    }
     // Nowhere to walk to (shut in underground): a tunnel two high straight on, the way a miner
     // strips a level for its ore.
     let angle = turn as f32 * std::f32::consts::FRAC_PI_4;
@@ -1368,4 +1383,43 @@ mod tests {
         assert_eq!(super::wool_colour("minecraft:black_wool"), Some(15));
         assert_eq!(super::wool_colour("minecraft:beef"), None);
     }
+}
+
+/// A step out by hand, no pathfinder: into an open cell beside the feet (feet and head clear, ground
+/// under or a step up), facing it and walking (jumping a step up) for a second. For when every walk
+/// finds no way out of a spot that plainly has one. Returns whether the player moved off its cell.
+pub async fn nudge(ctx: &mut Ctx) -> SkillResult<bool> {
+    let f = ctx.feet();
+    let open = |ctx: &Ctx, p: [i32; 3]| !solid(ctx, p) && !solid(ctx, [p[0], p[1] + 1, p[2]]) && !ctx.bot.block_name(p).is_some_and(|b| b.contains("lava"));
+    let mut way = None;
+    for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+        let side = [f[0] + dx, f[1], f[2] + dz];
+        let up = [side[0], side[1] + 1, side[2]];
+        if open(ctx, side) && solid(ctx, [side[0], side[1] - 1, side[2]]) {
+            way = Some((side, false));
+            break;
+        }
+        if solid(ctx, side) && open(ctx, up) && !solid(ctx, [f[0], f[1] + 2, f[2]]) {
+            way = way.or(Some((up, true)));
+        }
+    }
+    let Some((to, jump)) = way else { return Ok(false) };
+    ctx.say(&format!("stepping out by hand to {} {} {}", to[0], to[1], to[2]));
+    let target = [to[0] as f32 + 0.5, ctx.bot.eye_position()[1], to[2] as f32 + 0.5];
+    for _ in 0..20 {
+        let _ = crate::ctx::bounded(ctx.bot.look_at(target)).await;
+        if let Some(c) = ctx.bot.controls() {
+            c.forward = 1.0;
+            c.jump = jump;
+        }
+        ctx.step().await?;
+        if ctx.feet() != f {
+            break;
+        }
+    }
+    if let Some(c) = ctx.bot.controls() {
+        c.forward = 0.0;
+        c.jump = false;
+    }
+    Ok(ctx.feet() != f)
 }

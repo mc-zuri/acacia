@@ -288,9 +288,17 @@ async fn unstick(ctx: &mut Ctx) {
     let feet = ctx.feet();
     let mut opts = crate::ctx::walk_opts();
     opts.give_up_ticks = Some(600);
-    if let Err(e) = ctx.walk_with(Goal::Away(feet, 16.0), opts).await
-        && !e.fatal()
-    {
-        ctx.say(&format!("not off the stuck spot: {e}"));
+    for round in 0..3 {
+        match ctx.walk_with(Goal::Away(feet, 16.0), opts.clone()).await {
+            Ok(()) => return,
+            Err(e) if e.fatal() => return,
+            Err(e) => {
+                ctx.say(&format!("not off the stuck spot: {e}"));
+                // No way the pathfinder sees: a step by hand into an open cell, and the walk again.
+                if round == 2 || !matches!(skills::nudge(ctx).await, Ok(true)) {
+                    return;
+                }
+            }
+        }
     }
 }
