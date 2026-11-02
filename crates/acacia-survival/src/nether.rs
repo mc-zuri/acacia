@@ -375,7 +375,12 @@ pub async fn farm(ctx: &mut Ctx, spot: [i32; 3], mobs: &[&str], item: &str, n: u
             skills::hide_and_heal(ctx, 18.0).await?;
         }
         let me = ctx.me();
-        let target = ctx.bot.state().entities.nearest(&me, |e| mobs.contains(&e.kind.as_str()) && e.distance_sq(&me) < 32.0 * 32.0).map(|e| (e.runtime_id, e.feet()));
+        let target = ctx
+            .bot
+            .state()
+            .entities
+            .nearest(&me, |e| mobs.contains(&e.kind.as_str()) && e.distance_sq(&me) < 32.0 * 32.0 && !ctx.is_left_alone(e.runtime_id))
+            .map(|e| (e.runtime_id, e.feet()));
         match target {
             Some((target, at)) => {
                 idle = 0;
@@ -563,6 +568,16 @@ pub fn ballistic(d: f32, dh: f32) -> Option<(f32, u32)> {
         pitch += 0.25;
     }
     best.filter(|(_, miss, _)| *miss < 1.0).map(|(p, _, t)| (p, t))
+}
+
+/// Whether an arrow shot at the mob now flies clear of the blocks to it (a flat arc, from the eye to
+/// its middle): a wall between is no shot, only arrows into the wall.
+pub fn clear_shot(ctx: &Ctx, target: u64) -> bool {
+    let Some(e) = ctx.entity(target) else { return false };
+    let eye = ctx.bot.eye_position();
+    let at = [e.position.x, e.position.y + aim_height(short(&e.kind)), e.position.z];
+    let d = (at[0] - eye[0]).hypot(at[2] - eye[2]);
+    ballistic(d, at[1] - (eye[1] - ARROW_DROP)).is_some_and(|(pitch, _)| arc_clear(ctx, eye, at, pitch, 0.6))
 }
 
 /// Whether an arrow loosed from `eye` towards `target` at `pitch` flies clear of the blocks until it

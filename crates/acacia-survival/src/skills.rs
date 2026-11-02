@@ -970,7 +970,7 @@ pub async fn hunt(ctx: &mut Ctx, mobs: &[&str], item: &str, n: u32) -> SkillResu
             .bot
             .state()
             .entities
-            .nearest(&me, |e| mobs.contains(&e.kind.as_str()) && e.distance_sq(&me) < 80.0 * 80.0 && colour.is_none_or(|c| e.metadata.color() == c))
+            .nearest(&me, |e| mobs.contains(&e.kind.as_str()) && e.distance_sq(&me) < 80.0 * 80.0 && !ctx.is_left_alone(e.runtime_id) && colour.is_none_or(|c| e.metadata.color() == c))
             .map(|e| (e.runtime_id, e.feet()));
         let Some((target, at)) = target else {
             explored += 1;

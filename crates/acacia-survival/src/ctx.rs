@@ -148,6 +148,8 @@ pub struct Ctx {
     pub stuck_anchor: ([i32; 3], i32, u64),
     /// Set when the player is stuck; every step fails with it until the runner clears it.
     pub stuck: Option<String>,
+    /// Mobs a fight gave up on (no way to them, no clear shot), left alone until the tick.
+    pub left_alone: HashMap<u64, u64>,
     /// The last housekeeping (wall time, tick, what it was doing), for the wall-clock watchdog.
     heartbeat: std::sync::Arc<std::sync::Mutex<(Instant, u64, String)>>,
     /// Commands that put the player back where its stage starts after a death (the dragon stage's
@@ -238,6 +240,7 @@ impl Ctx {
             heartbeat: wall_watchdog(&log_name),
             stuck_anchor: ([0; 3], 0, 0),
             stuck: None,
+            left_alone: HashMap::new(),
             last_status: 0,
             status_timing: Default::default(),
             status_ticks: 0,
@@ -601,7 +604,8 @@ impl Ctx {
             .state()
             .entities
             .nearest(me, |e| {
-                is_hostile(&e.kind)
+                !self.is_left_alone(e.runtime_id)
+                    && is_hostile(&e.kind)
                     && e.distance_sq(me) < FIGHT_RANGE * FIGHT_RANGE * 2.0
                     // An enderman leaves a player be until it is looked at or hit; one that came up
                     // to the player is angry.
@@ -614,7 +618,11 @@ impl Ctx {
             self.bot
                 .state()
                 .entities
-                .nearest(me, |e| matches!(short(&e.kind), "skeleton" | "stray" | "bogged" | "pillager" | "blaze" | "wither_skeleton") && e.distance_sq(me) < RANGED_RANGE * RANGED_RANGE)
+                .nearest(me, |e| {
+                    !self.is_left_alone(e.runtime_id)
+                        && matches!(short(&e.kind), "skeleton" | "stray" | "bogged" | "pillager" | "blaze" | "wither_skeleton")
+                        && e.distance_sq(me) < RANGED_RANGE * RANGED_RANGE
+                })
                 .map(|e| e.runtime_id)
         })
     }
@@ -625,10 +633,26 @@ impl Ctx {
         let tick = self.tick();
         self.log.collapsed(tick, &format!("fight {kind}"), &format!("reflex hostiles (fight {kind})"));
         crate::skills::equip_best(self, "sword").await;
+        // A fight that gets nowhere (the mob behind a wall, out of reach and out of a clear shot) is
+        // given up and the mob left alone a while, never fought on for good.
+        let (start_tick, start_health) = (self.tick(), self.entity(target).and_then(|e| e.health()));
+        let mut closest = f32::MAX;
+        let mut closer_at = start_tick;
         for _ in 0..400 {
             self.alive()?;
             let Some(e) = self.entity(target) else { return Ok(()) };
             let pos = e.feet();
+            let d2 = e.distance_sq(&self.me());
+            if d2 < closest - 1.0 {
+                closest = d2;
+                closer_at = self.tick();
+            }
+            let hurt = e.health().zip(start_health).is_some_and(|(now, then)| now < then);
+            if !self.sheltering && !hurt && self.tick() - closer_at > 300 && self.tick() - start_tick > 300 {
+                self.left_alone.insert(target, self.tick() + 1200);
+                self.say(&format!("left the {kind} alone: no nearer and unhurt in {} ticks", self.tick() - start_tick));
+                return Ok(());
+            }
             // In a shelter: hit what reaches in, never step out after it.
             if self.sheltering {
                 if crate::ctx::bounded(self.bot.attack(target)).await.is_err() {
@@ -646,6 +670,7 @@ impl Ctx {
                 && e.distance_sq(&self.me()) > 4.5 * 4.5
                 && crate::planner::count(&self.bot, "bow") > 0
                 && crate::planner::count(&self.bot, "arrow") > 0
+                && crate::nether::clear_shot(self, target)
             {
                 Box::pin(crate::nether::shoot(self, target)).await?;
                 crate::skills::equip_best(self, "sword").await;
@@ -655,7 +680,7 @@ impl Ctx {
             if kind == "creeper" {
                 let me = self.me();
                 let far = e.distance_sq(&me) > 5.0 * 5.0;
-                if far && crate::planner::count(&self.bot, "bow") > 0 && crate::planner::count(&self.bot, "arrow") > 0 {
+                if far && crate::planner::count(&self.bot, "bow") > 0 && crate::planner::count(&self.bot, "arrow") > 0 && crate::nether::clear_shot(self, target) {
                     crate::nether::shoot(self, target).await?;
                     continue;
                 }
@@ -730,6 +755,11 @@ impl Ctx {
             }
         }
         Ok(())
+    }
+
+    /// A mob a fight gave up on a little while ago.
+    pub fn is_left_alone(&self, id: u64) -> bool {
+        self.left_alone.get(&id).is_some_and(|until| *until > self.tick())
     }
 
     pub fn entity(&self, id: u64) -> Option<&Entity> {
