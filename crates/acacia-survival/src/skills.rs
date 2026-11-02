@@ -655,7 +655,9 @@ pub async fn place_near(ctx: &mut Ctx, item: &str) -> SkillResult<[i32; 3]> {
                 for dy in -1..=2i32 {
                     let cell = [feet[0] + dx, feet[1] + dy, feet[2] + dz];
                     // Not where the player stands.
-                    if dx == 0 && dz == 0 && (dy == 0 || dy == 1) || !air(ctx, cell) {
+                    // Air or water (a station goes down under water as well; the player stood in it).
+                    let open = ctx.bot.block_state(cell).is_some_and(|s| s.is_air() || (s.is_liquid() && !s.name.contains("lava")));
+                    if dx == 0 && dz == 0 && (dy == 0 || dy == 1) || !open {
                         continue;
                     }
                     for face in Face::ALL {
@@ -1274,12 +1276,20 @@ pub async fn tunnel_toward(ctx: &mut Ctx, x: i32, z: i32, max: i32, stop: impl F
         // One axis at a time: a diagonal step between two dug cells is no way through.
         let steps = if cell[0] != prev[0] && cell[2] != prev[2] { vec![[cell[0], y, prev[2]], cell] } else { vec![cell] };
         for step in steps {
-            open_tunnel_cell(ctx, step).await?;
             let mut opts = crate::ctx::walk_opts();
             opts.give_up_ticks = Some(100);
+            if let Err(e) = open_tunnel_cell(ctx, step).await {
+                if e.fatal() {
+                    return Err(e);
+                }
+                ctx.say(&format!("tunnel stopped at {step:?}: {e}"));
+                return Ok(done);
+            }
             match ctx.walk_with(Goal::Block(step), opts).await {
                 Err(e) if e.fatal() => return Err(e),
                 Err(e) => {
+                    // The step not taken: lava come into it is blocked up before it flows to the player.
+                    seal_lava(ctx, step).await;
                     ctx.say(&format!("tunnel stopped at {step:?}: {e}"));
                     return Ok(done);
                 }
@@ -1318,7 +1328,26 @@ async fn open_tunnel_cell(ctx: &mut Ctx, cell: [i32; 3]) -> SkillResult {
     if !solid(ctx, floor) {
         let _ = fill(ctx, floor).await;
     }
+    // Still lava in the cell or over it (the fill refused, or more came): sealed, and no step into it.
+    if seal_lava(ctx, cell).await {
+        return Err(SkillError::NoPath(format!("lava in the tunnel at {cell:?}")));
+    }
     Ok(())
+}
+
+/// Lava in a tunnel cell (feet or head) blocked up; whether there was any. The player's way back stays
+/// open, and the flow does not reach it.
+async fn seal_lava(ctx: &mut Ctx, cell: [i32; 3]) -> bool {
+    let lava = |ctx: &Ctx, p: [i32; 3]| ctx.bot.block_name(p).is_some_and(|b| b.contains("lava"));
+    let cells = [cell, [cell[0], cell[1] + 1, cell[2]]];
+    let mut any = false;
+    for c in cells {
+        if lava(ctx, c) {
+            any = true;
+            let _ = fill(ctx, c).await;
+        }
+    }
+    any
 }
 
 #[cfg(test)]
