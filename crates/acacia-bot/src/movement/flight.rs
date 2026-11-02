@@ -25,11 +25,12 @@ impl Movement {
         self.physics.as_ref().is_some_and(|st| st.flight.flying)
     }
 
-    /// Takes the server's abilities and game mode for the next tick. Its flying flag is followed when first seen
-    /// and when it turns off: BDS reported our own flight start 7 s late (drill `flight`), so a late
+    /// Takes the server's abilities, game mode and hunger for the next tick. Its flying flag is followed when
+    /// first seen and when it turns off: BDS reported our own flight start 7 s late (drill `flight`), so a late
     /// "flying" may predate our stop.
     pub(crate) fn set_abilities(&mut self, player: &PlayerState) {
         let Some(st) = self.physics.as_mut() else { return };
+        st.food = player.hunger;
         let (abilities, flight) = (&player.abilities, &mut st.flight);
         flight.may_fly = player.may_fly();
         flight.fly_speed = abilities.fly_speed;

@@ -2,6 +2,7 @@
 
 use crate::block_effects::{apply_ascendable_movement, apply_stuck_speed_multiplier};
 use crate::constants::*;
+use crate::math::block_pos;
 use crate::motion::{move_relative, set_post_collision_motion, walk_on_block};
 use crate::sim::Sim;
 use crate::state::PlayerState;
@@ -33,8 +34,12 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
             let mut v = st.vel;
             // A swimming jump lifts only with the middle of the swim box under water (BDS).
             let lifts = touching && self.point_under([st.pos[0], st.pos[1] + 0.3, st.pos[2]], kind);
-            if st.swim_amount > 0.0 && st.swim_amount < 1.0 || water && st.swimming && !lifts {
+            let climbs = self.w.block(block_pos(st.pos)).climbable;
+            if st.swim_amount > 0.0 && st.swim_amount < 1.0 || water && st.swimming && !lifts && !climbs {
                 v[1] = 0.0;
+            } else if climbs {
+                // A held jump on a ladder or vine in a liquid climbs at the climb speed.
+                v[1] = CLIMB_SPEED;
             } else {
                 v[1] += 0.04;
             }

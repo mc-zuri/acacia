@@ -499,7 +499,7 @@ pub async fn fight_dragon(ctx: &mut Ctx) -> SkillResult {
         let crystal = crystal.filter(|_| !perched);
         if let Some(target) = ctx.threat().filter(|_| !perched) {
             ctx.fight(target).await?;
-        } else if let Some(c) = crystal.filter(|_| count(&ctx.bot, "arrow") > 0 && SHOOT_CRYSTALS) {
+        } else if let Some(c) = crystal.filter(|_| count(&ctx.bot, "arrow") > 0 && count(&ctx.bot, "bow") > 0 && SHOOT_CRYSTALS) {
             if CRYSTAL_TOWERS {
                 take_crystal(ctx, c).await?;
             } else {
@@ -554,7 +554,7 @@ pub async fn fight_dragon(ctx: &mut Ctx) -> SkillResult {
                         break;
                     }
                 }
-            } else if count(&ctx.bot, "arrow") > 0 && dist2 < 32.0 * 32.0 {
+            } else if count(&ctx.bot, "arrow") > 0 && count(&ctx.bot, "bow") > 0 && dist2 < 32.0 * 32.0 {
                 nether::shoot(ctx, d).await?;
             } else if ctx.feet()[0].abs().max(ctx.feet()[2].abs()) > 9 {
                 match ctx.walk(Goal::Near([0, 64, 6], 2.0)).await {
@@ -658,13 +658,25 @@ async fn snipe_crystals(ctx: &mut Ctx) -> SkillResult {
 
 /// A crystal shot from the ground across the island: from the far side of the fountain, some 60
 /// blocks off, where the line to its upper part clears its pillar's edge; six arrows, then let be.
+/// One round of [`far_shots`] at a crystal (for the range).
+pub async fn far_shots_for(ctx: &mut Ctx, c: u64) -> SkillResult {
+    far_shots(ctx, c).await
+}
+
 async fn far_shots(ctx: &mut Ctx, c: u64) -> SkillResult {
     let Some(p) = ctx.entity(c).map(|e| e.position.clone()) else { return Ok(()) };
     let target = [p.x, p.y + nether::aim_height("ender_crystal"), p.z];
-    // In an iron cage: no arrow gets in (a lob meets its roof, a flat shot its sides).
-    if caged(ctx, [p.x, p.y, p.z]) {
-        ctx.say(&format!("the crystal at {:.0} {:.0} {:.0} is caged; not shot at", p.x, p.y, p.z));
-        ctx.shots.insert(c, 10);
+    // In an iron cage: no arrow gets in (a lob meets its roof, a flat shot its sides). Once, up a
+    // tower beside it to break the bars; then shot as any other.
+    let cell = [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32];
+    if caged(ctx, [p.x, p.y, p.z]) && !ctx.uncaged.contains(&cell) {
+        ctx.uncaged.insert(cell);
+        ctx.say(&format!("the crystal at {:.0} {:.0} {:.0} is caged: up beside it to break the bars", p.x, p.y, p.z));
+        match uncage(ctx, [p.x, p.y, p.z]).await {
+            Err(e) if e.fatal() => return Err(e),
+            Err(e) => ctx.say(&format!("the cage stays: {e}")),
+            Ok(n) => ctx.say(&format!("{n} bars broken round the crystal at {:.0} {:.0} {:.0}", p.x, p.y, p.z)),
+        }
         return Ok(());
     }
     let feet = ctx.feet();
@@ -727,6 +739,73 @@ async fn far_shots(ctx: &mut Ctx, c: u64) -> SkillResult {
         ctx.shots.insert(c, 10);
     }
     Ok(())
+}
+
+/// Up a tower beside a caged crystal's pillar (on the side towards the fountain, just off the
+/// obsidian), the bars within reach broken (its roof over the crystal among them), and down again.
+/// The bars broken.
+async fn uncage(ctx: &mut Ctx, c: [f32; 3]) -> SkillResult<u32> {
+    let (cx, cy, cz) = (c[0].floor() as i32, c[1].floor() as i32, c[2].floor() as i32);
+    let r = c[0].hypot(c[2]).max(1.0);
+    let (ux, uz) = (-c[0] / r, -c[2] / r);
+    // Out from the crystal towards the fountain until the column under its height is off the pillar.
+    let mut spot = None;
+    for k in 2..10 {
+        let col = [(c[0] + ux * k as f32).floor() as i32, (c[2] + uz * k as f32).floor() as i32];
+        if !skills::solid(ctx, [col[0], cy - 2, col[1]]) && !ctx.bot.block_name([col[0], cy - 2, col[1]]).is_some_and(|b| b.ends_with("iron_bars")) {
+            spot = Some([col[0], col[1]]);
+            break;
+        }
+    }
+    let Some([sx, sz]) = spot else { return Err(SkillError::NotFound("no column beside the pillar".into())) };
+    ctx.doing = format!("to the foot of a tower by the caged crystal at {cx} {cy} {cz}");
+    let mut opts = crate::ctx::walk_opts();
+    opts.give_up_ticks = Some(400);
+    opts.tolerance = 0.3;
+    ctx.walk_with(Goal::XZ(sx, sz), opts).await?;
+    ctx.sheltering = true;
+    let result = async {
+        skills::pillar_up(ctx, cy).await?;
+        skills::guard_ring(ctx).await?;
+        ctx.doing = format!("break the cage round the crystal at {cx} {cy} {cz}");
+        let mut broken = 0;
+        for _ in 0..3 {
+            let eye = ctx.bot.eye_position();
+            let mut bars: Vec<[i32; 3]> = Vec::new();
+            for dx in -3..=3 {
+                for dz in -3..=3 {
+                    for dy in -1..=4 {
+                        let b = [cx + dx, cy + dy, cz + dz];
+                        let centre = [b[0] as f32 + 0.5, b[1] as f32 + 0.5, b[2] as f32 + 0.5];
+                        let d = ((centre[0] - eye[0]).powi(2) + (centre[1] - eye[1]).powi(2) + (centre[2] - eye[2]).powi(2)).sqrt();
+                        if d < 4.8 && ctx.bot.block_name(b).is_some_and(|n| n.ends_with("iron_bars")) {
+                            bars.push(b);
+                        }
+                    }
+                }
+            }
+            if bars.is_empty() {
+                break;
+            }
+            for b in bars {
+                if skills::dig(ctx, b).await.is_ok() {
+                    broken += 1;
+                }
+            }
+        }
+        Ok::<u32, SkillError>(broken)
+    }
+    .await;
+    ctx.sheltering = false;
+    ctx.doing = "down from the tower by the cage".into();
+    let down = skills::dig_down(ctx, 64).await;
+    let broken = result?;
+    if let Err(e) = down
+        && e.fatal()
+    {
+        return Err(e);
+    }
+    Ok(broken)
 }
 
 /// Iron bars round a crystal (two of the pillars have a cage).

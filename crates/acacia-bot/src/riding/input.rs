@@ -7,18 +7,13 @@ use acacia_client::proto::types::{InputData as F, Vec2f, Vec3f};
 use crate::movement::EYE_HEIGHT;
 use crate::state::{GameState, Pose, Vehicle};
 
-/// Vehicles the vanilla client predicts while it drives them ("Aka, Horse and Boat": Mojang
-/// changelog_776; Geyser `processVehicleInput` adds camels, which are horses on Java, and not llamas).
-const PREDICTED: &[&str] = &[
-    "minecraft:boat",
-    "minecraft:chest_boat",
-    "minecraft:horse",
-    "minecraft:donkey",
-    "minecraft:mule",
-    "minecraft:skeleton_horse",
-    "minecraft:zombie_horse",
-    "minecraft:camel",
-];
+/// Vehicles the vanilla client predicts while it drives them: not camels, skeleton horses or zombie horses.
+const PREDICTED: &[&str] = &["minecraft:boat", "minecraft:chest_boat", "minecraft:horse", "minecraft:donkey", "minecraft:mule"];
+
+/// A mount the rider steers ([`super::steered`]); one whose entity is not tracked counts as steered.
+fn steered(state: &GameState, vehicle: &Vehicle) -> bool {
+    vehicle.runtime_id.and_then(|id| state.entities.get(id)).is_none_or(super::steered)
+}
 
 /// Where the seated player is this tick.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,7 +28,9 @@ impl Seat {
     pub(crate) fn of(state: &GameState) -> Option<Seat> {
         let vehicle = state.riding.vehicle.as_ref()?;
         let pose = vehicle_pose(state, vehicle);
-        let predicts = vehicle.driver && vehicle.kind.as_deref().is_some_and(|k| PREDICTED.contains(&k));
+        let predicts = vehicle.driver
+            && vehicle.kind.as_deref().is_some_and(|k| PREDICTED.contains(&k))
+            && (vehicle.kind.as_deref().is_some_and(|k| k.ends_with("boat")) || steered(state, vehicle));
         let seat = match (&pose, &state.riding.seat_offset) {
             (Some(p), Some(o)) => Vec3f { x: p.position.x + o.x, y: p.position.y + o.y, z: p.position.z + o.z },
             _ => state.player.eye_position(),

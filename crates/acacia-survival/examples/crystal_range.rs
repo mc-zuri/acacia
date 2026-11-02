@@ -123,8 +123,15 @@ fn nearest_crystal(ctx: &Ctx, at: [f32; 3]) -> Option<u64> {
 async fn shoot_until_broken(ctx: &mut Ctx, at: [f32; 3]) -> Result<Trial, acacia_survival::ctx::SkillError> {
     let target = [at[0], at[1] + nether::aim_height("ender_crystal"), at[2]];
     let mut trial = Trial { crystal: at, spot: None, lob: false, distance: 0.0, shots: 0, broke: false };
+    // A cage: the player's way with it (a tower up beside it, the bars broken), then shot as any.
     if end::caged(ctx, at) {
-        return Ok(trial);
+        if let Some(c) = nearest_crystal(ctx, at) {
+            let _ = end::far_shots_for(ctx, c).await;
+        }
+        if end::caged(ctx, at) {
+            println!("    the cage stands");
+            return Ok(trial);
+        }
     }
     let Some(spot) = end::shot_spot(ctx, target, ctx.feet()) else { return Ok(trial) };
     trial.spot = Some(spot);

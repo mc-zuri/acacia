@@ -258,7 +258,8 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
         if !st.swimming || st.effective_jumping {
             return;
         }
-        let target = -mc_sin(st.pitch * PI32 / 180.0);
+        // The table sine of the negated angle: the table is not odd.
+        let target = mc_sin(-(st.pitch * 0.017453292));
         let rate = if target < -0.2 { 0.085 } else { 0.06 };
         if target > 0.0 && !st.pressing_descend {
             let below = self.w.block(block_pos(add(st.pos, [0.0, DEFAULT_PLAYER_HEIGHT_OFFSET - 1.1, 0.0])));

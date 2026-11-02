@@ -214,6 +214,9 @@ impl GameState {
         }
         if Riding::PACKETS.contains(&id) {
             self.riding.apply(packet, &me)?;
+            if let Some(vehicle) = self.riding.vehicle.as_mut().filter(|v| v.mounted_at.is_none()) {
+                vehicle.mounted_at = vehicle.runtime_id.and_then(|id| self.entities.get(id)).map(|e| e.position.clone());
+            }
         }
         if Fishing::PACKETS.contains(&id) {
             self.fishing.apply(packet, &me)?;

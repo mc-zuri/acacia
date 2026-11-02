@@ -85,6 +85,8 @@ impl Input {
         // (also on the sneak's release tick, see `apply_input`; not in water, where sneak means sink).
         let slowed = (sneak || st.sneaking) && !in_water;
         let scale = if slowed { sneak_impulse(st, st.ticks_since_can_slowdown + 1) } else { 1.0 };
+        // The move is tested after the item-use slowdown too, so using an item ends a sprint and blocks one.
+        let scale = if self.using_item { scale * MAX_CONSUMING_IMPULSE } else { scale };
         let len = self.move_vector[0].hypot(self.move_vector[1]);
         let [strafe, forward] = self.move_vector.map(|c| c / len.max(1.0) * scale);
         let enough = if st.sprinting {
@@ -92,6 +94,9 @@ impl Input {
         } else {
             forward >= SPRINT_MIN_IMPULSE
         };
+        // Hunger ends a sprint and a sprint swim and blocks a start; blindness only blocks a start.
+        let hungry = st.food <= SPRINT_MAX_FOOD && !st.flight.may_fly;
+        let enough = enough && !hungry && (st.sprinting || !st.effects.blindness);
         // The sprint before the jump-in-water rule: it decides a swim start (vanilla capture 6-1).
         let wanted = self.sprint && enough && !st.sprint_movement_blocked;
         // A jump held last tick in water then ends that sprint or cancels its start (StartSprinting and
@@ -103,10 +108,10 @@ impl Input {
         let moving = self.move_vector != [0.0, 0.0];
         // Releasing the sprint input ends the swim and its sprint together (strict BDS fuzz: the server's
         // drag and gravity turn non-swimming on that tick); a ceiling too low to stand keeps both.
-        let keep_swim = !stand_fits || in_water && moving && !swim_surfacing && self.sprint;
+        let keep_swim = !stand_fits || in_water && moving && !swim_surfacing && self.sprint && !hungry;
         let swim = self.swim || if st.swimming { keep_swim } else { wanted && eyes_in_water };
         // While swimming, the sprint ends only with the swim's input or out of water (with StopSwimming).
-        let keeps = if st.swimming { in_water && (self.sprint || !stand_fits) } else { sprinting };
+        let keeps = if st.swimming { in_water && (self.sprint && !hungry || !stand_fits) } else { sprinting };
         let starts = !st.sprinting && wanted;
         Frame {
             move_vector: self.move_vector,
@@ -193,11 +198,11 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
         } else if f.sneak_down {
             st.sneaking = true;
             st.size[1] = st.sneaking_height;
-        } else if st.sneaking && (!available || !can_fit(st, st.standing_height, &mut known)) {
-            st.size[1] = st.sneaking_height;
-        } else {
-            st.sneaking = false;
-            st.size[1] = st.standing_height;
+        } else if !available {
+            st.size[1] = if st.sneaking { st.sneaking_height } else { st.standing_height };
+        } else if !self.restore_upright_pose(st, available) {
+            // With the sneak key up the pose is the tallest that fits: sneaking, else crawling.
+            known = false;
         }
 
         let was_swimming = st.swimming;

@@ -70,6 +70,7 @@ pub fn tick<W: WorldView + ?Sized>(st: &mut PlayerState, input: &Input, world: &
     let world = &TickCache::new(world, &probe_area(st.bounding_box().extend(st.vel)));
     let sim = Sim { w: world };
     st.jumped = false;
+    st.bed_bounce = None;
     let stand_fits = !st.swimming || sim.can_fit_height_known(st, st.standing_height) != (false, true);
     let env = Surroundings {
         in_water: touching_water(st, world),

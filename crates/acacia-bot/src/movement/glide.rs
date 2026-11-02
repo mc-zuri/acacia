@@ -9,10 +9,10 @@ impl Movement {
     }
 
     /// Predicts a firework boost from the use tick, as vanilla does, until the server's
-    /// `MovementEffect` gives the rocket's real length.
+    /// `MovementEffect` gives the rocket's real length; a longer boost already running is kept.
     pub(crate) fn predict_glide_boost(&mut self) {
         if let Some(st) = self.physics.as_mut().filter(|st| st.gliding) {
-            st.glide_boost_ticks = PREDICTED_BOOST_TICKS;
+            st.glide_boost_ticks = st.glide_boost_ticks.max(PREDICTED_BOOST_TICKS);
         }
     }
 
@@ -22,10 +22,11 @@ impl Movement {
     pub(super) fn server_glide_boost(&mut self, duration: u32, tick: u64) {
         let elapsed = self.tick.saturating_sub(tick);
         if let Some(st) = self.physics.as_mut() {
-            st.glide_boost_ticks = (i64::from(duration / 2) - elapsed as i64).max(0);
+            // The client counts the duration down two a tick and boosts while any is left: an odd one rounds up.
+            st.glide_boost_ticks = (i64::from(duration.div_ceil(2)) - elapsed as i64).max(0);
         }
     }
 }
 
-/// The client's own boost prediction before the server's effect arrives.
-const PREDICTED_BOOST_TICKS: i64 = 20;
+/// The client's own boost prediction before the server's effect arrives: a duration of 20 counted down two a tick.
+const PREDICTED_BOOST_TICKS: i64 = 10;

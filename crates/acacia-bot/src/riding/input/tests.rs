@@ -1,7 +1,7 @@
 use acacia_client::proto::packets::{AddEntity, SetEntityData, SetEntityLink};
 use acacia_client::proto::types::{
     EntityProperties, Link, MetadataDictionaryItem, MetadataDictionaryItemKey, MetadataDictionaryItemType,
-    MetadataDictionaryItemValue, MetadataDictionaryItemValueDefault,
+    MetadataDictionaryItemValue, MetadataDictionaryItemValueDefault, MetadataFlags1,
 };
 use acacia_client::proto::RawPacket;
 
@@ -129,4 +129,57 @@ fn leaving_a_seat_puts_the_feet_below_the_eye_but_a_predicted_vehicle_s_position
     assert_eq!(boat.leaving_feet(), [1.5, -59.4, -0.5]);
     let minecart = Seat { position: v(10.0, 65.62, 10.0), predicted: None };
     assert_eq!(minecart.leaving_feet()[1], 65.62 - EYE_HEIGHT);
+}
+
+/// The client predicts a driven boat, horse, donkey or mule, but not a camel, skeleton horse or zombie horse.
+#[test]
+fn only_boats_and_true_horses_are_predicted() {
+    for (kind, predicted) in [
+        ("minecraft:boat", true),
+        ("minecraft:mule", true),
+        ("minecraft:camel", false),
+        ("minecraft:skeleton_horse", false),
+        ("minecraft:zombie_horse", false),
+    ] {
+        let mut s = state();
+        spawn(&mut s, 7, 70, kind, v(5.0, 62.5, 5.0));
+        s.apply(&mount_flags(7, MetadataFlags1::SADDLED.0 | MetadataFlags1::TAMED.0 | MetadataFlags1::WASD_CONTROLLED.0)).unwrap();
+        link(&mut s, 70, 1);
+        assert_eq!(Seat::of(&s).unwrap().predicted.is_some(), predicted, "{kind}");
+    }
+}
+
+fn mount_flags(runtime_id: u64, flags: i64) -> RawPacket {
+    let item = MetadataDictionaryItem {
+        key: MetadataDictionaryItemKey::Flags,
+        r#type: MetadataDictionaryItemType::Long,
+        legacy_type: 7,
+        value: MetadataDictionaryItemValue::Flags(MetadataFlags1(flags)),
+    };
+    raw(&SetEntityData { runtime_entity_id: runtime_id, metadata: vec![item], properties: EntityProperties { ints: vec![], floats: vec![] }, tick: 0 })
+}
+
+/// A horse the server does not mark WASD-controlled (untamed, or with no saddle) is not predicted.
+#[test]
+fn a_horse_the_rider_does_not_steer_is_not_predicted() {
+    for flags in [0, MetadataFlags1::TAMED.0, MetadataFlags1::SADDLED.0 | MetadataFlags1::TAMED.0 | MetadataFlags1::WASD_CONTROLLED.0] {
+        let mut s = GameState::new(crate::state::Trackers { entities: true, ..Default::default() }, ME_RUNTIME);
+        (s.player.unique_entity_id, s.player.position) = (ME_UNIQUE, v(0.0, 70.0, 0.0));
+        spawn(&mut s, 7, 70, "minecraft:horse", v(5.0, 62.5, 5.0));
+        s.apply(&mount_flags(7, flags)).unwrap();
+        link(&mut s, 70, 1);
+        let steered = flags & MetadataFlags1::WASD_CONTROLLED.0 != 0;
+        assert_eq!(Seat::of(&s).unwrap().predicted.is_some(), steered, "flags {flags:#x}");
+    }
+}
+
+/// A ride keeps where the vehicle was when it began; the server's later moves of it do not change that.
+#[test]
+fn a_ride_keeps_where_the_vehicle_was_when_it_began() {
+    let mut s = GameState::new(crate::state::Trackers { entities: true, ..Default::default() }, ME_RUNTIME);
+    (s.player.unique_entity_id, s.player.position) = (ME_UNIQUE, v(0.0, 70.0, 0.0));
+    spawn(&mut s, 7, 70, "minecraft:horse", v(5.0, 62.5, 5.0));
+    link(&mut s, 70, 1);
+    spawn(&mut s, 7, 70, "minecraft:horse", v(0.0, 64.12, 0.0));
+    assert_eq!(s.riding.vehicle.as_ref().and_then(|v| v.mounted_at.clone()), Some(v(5.0, 62.5, 5.0)));
 }

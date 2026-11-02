@@ -36,6 +36,11 @@ pub fn jump_impulse(mut v: Vec3, jump_height: f32, yaw: f32, sprinting: bool) ->
     v
 }
 
+/// Post-move friction on a horizontal axis: one within f32 epsilon of zero is scaled by 0, keeping its sign.
+pub(crate) fn apply_friction(v: f32, factor: f32) -> f32 {
+    (if v.abs() <= f32::EPSILON { 0.0 } else { factor }) * v
+}
+
 pub(crate) fn attempt_knockback(st: &mut PlayerState) {
     if let Some(k) = st.knockback {
         st.set_vel(k);
@@ -88,19 +93,31 @@ fn land_on_block(st: &mut PlayerState, old: Vec3, under: &BlockPhysics, gravity:
     } else {
         match under.bounce {
             // BDS `ComputeBlockRestitutionSystem`: no bounce below this downward speed, just above a standing
-            // player's 0.0784 (a step down onto slime, a slow sink in water).
-            Bounce::Slime if -old[1] < SLIME_MIN_BOUNCE_SPEED => 0.0,
+            // player's 0.0784 (a step down onto slime, a slow sink in water), on a bed too.
+            Bounce::Slime | Bounce::Bed if -old[1] < SLIME_MIN_BOUNCE_SPEED => 0.0,
             Bounce::Slime => {
                 // BDS bounces with the speed at impact, accelerated by the medium's gravity over the distance
                 // fallen this tick (st.vel holds the collided motion); bedsim uses the start-of-tick speed.
                 let impact = (old[1] * old[1] + 2.0 * gravity * -st.vel[1]).sqrt();
                 SLIME_BOUNCE_MULTIPLIER * -impact
             }
-            Bounce::Bed => BED_BOUNCE_MULTIPLIER * old[1],
+            Bounce::Bed => {
+                // Bounces with the tick's starting speed; the tick's gravity is corrected (`bed_bounce_gravity`).
+                st.bed_bounce = Some((old[1], st.vel[1]));
+                BED_BOUNCE_MULTIPLIER * old[1]
+            }
             Bounce::None => 0.0,
         }
     };
     st.set_vel(v);
+}
+
+/// The vertical speed after gravity on a tick that landed on a bed, before the drag, from the speed the tick started
+/// with (`pre`) and the distance it fell (`post`).
+pub(crate) fn bed_bounce_gravity(gravity: f32, (pre, post): (f32, f32), vy: f32) -> f32 {
+    let travelled = ((gravity + gravity) * post.abs() + pre * pre).sqrt();
+    let overshoot = ((pre.abs() - travelled) / -gravity).abs();
+    gravity * (pre.signum() * (1.0 - overshoot)) + vy
 }
 
 pub(crate) fn set_post_collision_motion(st: &mut PlayerState, old: Vec3, old_on_ground: bool, under: &BlockPhysics, gravity: f32) {
@@ -214,7 +231,17 @@ pub(crate) fn sprint_movement_blocked(requested: Vec3, actual: Vec3) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::steady_glide_look;
+    use super::{apply_friction, steady_glide_look};
+
+    /// An axis within f32 epsilon of zero stops but keeps its sign; one just over it takes the friction.
+    #[test]
+    fn friction_stops_a_vanishing_axis_keeping_its_sign() {
+        let (stopped, kept) = (apply_friction(-3e-9, 0.546), apply_friction(3e-9, 0.546));
+        assert!(stopped == 0.0 && stopped.is_sign_negative() && kept == 0.0 && kept.is_sign_positive());
+        assert_eq!(apply_friction(f32::EPSILON, 0.546), 0.0);
+        let over = f32::EPSILON * 2.0;
+        assert_eq!(apply_friction(over, 0.546), over * 0.546);
+    }
 
     #[test]
     fn steady_glide_look_moves_only_edge_angles() {

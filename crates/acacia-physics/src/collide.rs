@@ -112,6 +112,12 @@ impl<W: WorldView + ?Sized> Sim<'_, W> {
         if !self.check_supporting_block(st, cur) {
             return false;
         }
+        // An axis the sweep left alone keeps the velocity asked, a -0 too.
+        for i in 0..3 {
+            if coll[i] == cur[i] {
+                coll[i] = cur[i];
+            }
+        }
         st.set_vel(coll);
         true
     }
