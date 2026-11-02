@@ -300,7 +300,13 @@ pub async fn farm(ctx: &mut Ctx, spot: [i32; 3], mobs: &[&str], item: &str, n: u
     let start = count(&ctx.bot, &item);
     let mut idle = 0;
     let mut visited: Vec<[i32; 3]> = vec![spot];
+    let mut turn_tick = u64::MAX;
     while count(&ctx.bot, &item) < start + n {
+        // A tick a turn at least (see fight_dragon): no spinning with the server unanswered.
+        if ctx.tick() == turn_tick {
+            ctx.step().await?;
+        }
+        turn_tick = ctx.tick();
         ctx.alive()?;
         // Hurt: healed walled in before the next one (blazes and skeletons wear the player down).
         if ctx.bot.state().player.health < 10.0 {

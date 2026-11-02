@@ -401,7 +401,15 @@ pub async fn fight_dragon(ctx: &mut Ctx) -> SkillResult {
     // Shots per crystal (kept across deaths in ctx): one that will not break is left after a few.
     let mut lowest = 1.0f32;
     let mut next_trace = 0u64;
+    let mut turn_tick = u64::MAX;
     for _ in 0..4000 {
+        // Each turn takes a tick at least: a turn that did nothing (a crystal put off, a target gone)
+        // would otherwise spin on the bot's thread with no tick for the server, which drops a client
+        // it hears nothing from.
+        if ctx.tick() == turn_tick {
+            ctx.step().await?;
+        }
+        turn_tick = ctx.tick();
         ctx.alive()?;
         // Still coming down (slow falling after the arrival, a knock into the air): nothing is
         // planned from mid-air.
