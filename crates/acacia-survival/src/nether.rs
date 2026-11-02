@@ -282,6 +282,10 @@ pub async fn farm(ctx: &mut Ctx, spot: [i32; 3], mobs: &[&str], item: &str, n: u
     let mut visited: Vec<[i32; 3]> = vec![spot];
     while count(&ctx.bot, &item) < start + n {
         ctx.alive()?;
+        // Hurt: healed walled in before the next one (blazes and skeletons wear the player down).
+        if ctx.bot.state().player.health < 10.0 {
+            skills::hide_and_heal(ctx, 18.0).await?;
+        }
         let me = ctx.me();
         let target = ctx.bot.state().entities.nearest(&me, |e| mobs.contains(&e.kind.as_str()) && e.distance_sq(&me) < 32.0 * 32.0).map(|e| (e.runtime_id, e.feet()));
         match target {
@@ -453,6 +457,12 @@ fn room_cell(ctx: &Ctx, spawner: [i32; 3]) -> Option<[i32; 3]> {
     best.map(|(c, _)| c)
 }
 
+/// The dragon's breath (a lingering cloud, or a fireball on its way) within `r` of the player.
+pub fn breath_near(ctx: &Ctx, r: f32) -> bool {
+    let me = ctx.me();
+    ctx.bot.state().entities.nearest(&me, |e| matches!(short(&e.kind), "area_effect_cloud" | "dragon_fireball") && e.distance_sq(&me) < r * r).is_some()
+}
+
 /// One arrow at a mob: drawn, aimed where it will be when the arrow gets there, loosed.
 pub async fn shoot(ctx: &mut Ctx, target: u64) -> SkillResult {
     hold(ctx, "bow").await?;
@@ -479,7 +489,8 @@ pub async fn shoot(ctx: &mut Ctx, target: u64) -> SkillResult {
             None => aim,
         };
         crate::ctx::bounded(ctx.bot.look_at(point)).await?;
-        if tick >= 20 {
+        // Loosed at once with breath coming: the player is not to stand in it.
+        if tick >= 20 || (tick >= 5 && breath_near(ctx, 8.0)) {
             break;
         }
         ctx.step().await?;
@@ -497,6 +508,9 @@ pub async fn shoot(ctx: &mut Ctx, target: u64) -> SkillResult {
     let mut path: Vec<(f32, f32, f32)> = Vec::new();
     for _ in 0..60 {
         ctx.step().await?;
+        if breath_near(ctx, 8.0) {
+            return Ok(());
+        }
         let Some(t) = ctx.entity(target).map(|e| e.position.clone()) else { return Ok(()) };
         let d_target = (t.x - eye[0]).hypot(t.z - eye[2]);
         if arrow.is_none() {

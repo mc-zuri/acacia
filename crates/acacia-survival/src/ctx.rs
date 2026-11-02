@@ -302,7 +302,11 @@ impl Ctx {
     pub async fn clutch(&mut self) -> SkillResult {
         let tick = self.tick();
         self.log.collapsed(tick, "fall", "reflex fall (water bucket)");
-        crate::skills::hold(self, "water_bucket").await?;
+        // A refused swap (the slot changed under it) is no failure of what it was doing.
+        if crate::skills::hold(self, "water_bucket").await.is_err() {
+            self.last_height = self.height();
+            return Ok(());
+        }
         for _ in 0..80 {
             let feet = self.feet();
             let ground = (1..40).map(|d| [feet[0], feet[1] - d, feet[2]]).find(|p| crate::skills::solid(self, *p));
@@ -317,12 +321,9 @@ impl Ctx {
                 }
                 if bounded(self.bot.use_item_on_block(ground, acacia_bot::interact::Face::Up)).await.is_ok() {
                     self.bot.wait_ticks(4).await?;
-                    // Up again with the bucket.
-                    if crate::planner::count(&self.bot, "bucket") > 0 {
-                        let water = [ground[0], ground[1] + 1, ground[2]];
-                        let _ = crate::skills::hold(self, "bucket").await;
-                        let _ = bounded(self.bot.use_item_on_block(water, acacia_bot::interact::Face::Up)).await;
-                    }
+                    // Up again with the bucket, already in hand (the poured one emptied in place).
+                    let water = [ground[0], ground[1] + 1, ground[2]];
+                    let _ = bounded(self.bot.use_item_on_block(water, acacia_bot::interact::Face::Up)).await;
                     break;
                 }
             }
@@ -380,7 +381,8 @@ impl Ctx {
         if let Ok(mut beat) = self.heartbeat.lock() {
             *beat = (Instant::now(), tick, self.doing.clone());
         }
-        if self.bot.state().player.alive {
+        // Not once a death is waiting for the runner: the respawn is not where it died.
+        if self.bot.state().player.alive && self.bot.state().player.deaths == self.deaths_seen {
             self.last_alive = (self.feet(), self.dimension());
         }
         for event in self.bot.take_events() {

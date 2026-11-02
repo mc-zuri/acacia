@@ -82,10 +82,10 @@ pub static STAGES: [Stage; 8] = [
 macro_rules! late_kit {
     ($($extra:expr),* $(,)?) => {
         &[
-            "replaceitem entity @s slot.armor.head 0 iron_helmet",
-            "replaceitem entity @s slot.armor.chest 0 iron_chestplate",
-            "replaceitem entity @s slot.armor.legs 0 iron_leggings",
-            "replaceitem entity @s slot.armor.feet 0 iron_boots",
+            // Iron armor, enchanted by the bot at a table of its own (`@enchant`, at the kit's end),
+            // as the diamonds stage's enchanting leaves it.
+            "give @s iron_helmet", "give @s iron_chestplate", "give @s iron_leggings", "give @s iron_boots",
+            "give @s enchanting_table", "give @s bookshelf 15", "give @s lapis_lazuli 64", "xp 100L @s",
             "replaceitem entity @s slot.weapon.offhand 0 shield",
             "give @s diamond_pickaxe",
             "give @s diamond_sword",
@@ -109,9 +109,9 @@ macro_rules! late_kit {
     };
 }
 
-const NETHER_KIT: &[&str] = late_kit!("give @s obsidian 10", "give @s flint_and_steel", "replaceitem entity @s slot.armor.feet 0 golden_boots");
-const EYES_KIT: &[&str] = late_kit!("give @s blaze_rod 12", "give @s ender_pearl 16", "give @s ender_pearl 8", "replaceitem entity @s slot.armor.feet 0 golden_boots");
-const DRAGON_KIT: &[&str] = late_kit!("clear @s bed", "replaceitem entity @s slot.hotbar 0 diamond_sword", "enchant @s sharpness 5", "give @s cobblestone 64", "give @s cobblestone 64", "give @s golden_apple 12", "replaceitem entity @s slot.armor.chest 0 diamond_chestplate", "replaceitem entity @s slot.armor.legs 0 diamond_leggings", "replaceitem entity @s slot.armor.feet 0 diamond_boots", "replaceitem entity @s slot.armor.head 0 carved_pumpkin", "execute in the_end run tp @s 55 100 0", "effect @s slow_falling 90 0", "effect @s resistance 20 4");
+const NETHER_KIT: &[&str] = late_kit!("give @s obsidian 10", "give @s flint_and_steel", "@enchant", "give @s golden_boots", "@wear minecraft:golden_boots feet");
+const EYES_KIT: &[&str] = late_kit!("give @s blaze_rod 12", "give @s ender_pearl 16", "give @s ender_pearl 8", "@enchant", "give @s golden_boots", "@wear minecraft:golden_boots feet");
+const DRAGON_KIT: &[&str] = late_kit!("clear @s bed", "give @s diamond_chestplate", "give @s diamond_leggings", "give @s diamond_boots", "give @s cobblestone 64", "give @s cobblestone 64", "give @s golden_apple 12", "@enchant", "replaceitem entity @s slot.armor.head 0 carved_pumpkin", "execute in the_end run tp @s 55 100 0", "effect @s slow_falling 90 0", "effect @s resistance 20 4");
 
 pub fn stage(id: &str) -> Option<&'static Stage> {
     STAGES.iter().find(|s| s.id == id)

@@ -412,19 +412,11 @@ pub async fn fight_dragon(ctx: &mut Ctx) -> SkillResult {
         }
         // Hurt: off the island's middle (breath, the dragon's swoops) until healed.
         if ctx.bot.state().player.health < 10.0 {
-            ctx.doing = "back off from the dragon to heal".into();
-            let mut opts = crate::ctx::walk_opts();
-            opts.give_up_ticks = Some(200);
-            match ctx.walk_with(Goal::Near([0, 64, 26], 3.0), opts).await {
+            ctx.doing = "heal under the ground".into();
+            match skills::hole_and_heal(ctx, 18.0).await {
                 Err(e) if e.fatal() => return Err(e),
-                _ => {}
-            }
-            for _ in 0..30 {
-                if ctx.bot.state().player.health >= 16.0 {
-                    break;
-                }
-                skills::eat(ctx).await?;
-                ctx.wait(20).await?;
+                Err(e) => ctx.note_error(&e),
+                Ok(()) => {}
             }
             continue;
         }

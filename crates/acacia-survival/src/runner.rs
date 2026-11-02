@@ -196,17 +196,10 @@ async fn recover(ctx: &mut Ctx) -> bool {
         ctx.memory.deaths.push(Death { tick, at, dimension, cause: cause.clone() });
         ctx.say(&format!("died at {} {} {} ({}): {cause}", at[0], at[1], at[2], dimension_name(dimension)));
         for command in ctx.after_death.clone() {
-            ctx.bot.client().command(&command);
-            let _ = ctx.bot.wait_ticks(1).await;
-            if command.contains(" in the_end ") {
-                for _ in 0..600 {
-                    if ctx.dimension() == 2 && ctx.bot.movement().is_some_and(|m| m.is_started()) {
-                        break;
-                    }
-                    if ctx.bot.wait_ticks(1).await.is_err() {
-                        return false;
-                    }
-                }
+            if let Err(e) = crate::session::kit_step(ctx, &command).await
+                && matches!(e, SkillError::Disconnected)
+            {
+                return false;
             }
         }
         let _ = ctx.wait(10).await;

@@ -197,6 +197,18 @@ pub fn is_hostile(kind: &str) -> bool {
     )
 }
 
+/// An enchantment's name by its Bedrock id.
+pub fn enchantment_name(id: i16) -> &'static str {
+    const NAMES: [&str; 40] = [
+        "protection", "fire_protection", "feather_falling", "blast_protection", "projectile_protection", "thorns", "respiration",
+        "depth_strider", "aqua_affinity", "sharpness", "smite", "bane_of_arthropods", "knockback", "fire_aspect", "looting",
+        "efficiency", "silk_touch", "unbreaking", "fortune", "power", "punch", "flame", "infinity", "luck_of_the_sea", "lure",
+        "frost_walker", "mending", "binding", "vanishing", "impaling", "riptide", "loyalty", "channeling", "multishot",
+        "piercing", "quick_charge", "soul_speed", "swift_sneak", "wind_burst", "density",
+    ];
+    usize::try_from(id).ok().and_then(|i| NAMES.get(i)).copied().unwrap_or("enchantment")
+}
+
 /// Armor slot of a worn item (0 head .. 3 feet), with its tier.
 pub fn armor(name: &str) -> Option<(usize, Tier)> {
     let n = short(name);

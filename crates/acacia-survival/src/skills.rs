@@ -243,6 +243,96 @@ pub async fn guard_ring(ctx: &mut Ctx) -> SkillResult {
     Ok(())
 }
 
+/// Walls itself in where it stands (the four sides at body height and the cell over the head) and
+/// waits, eating, until its health is back to `until` or a minute has gone; the walls are left (the
+/// walk out digs through them).
+pub async fn hide_and_heal(ctx: &mut Ctx, until: f32) -> SkillResult {
+    if building_block(ctx).is_none() {
+        return Ok(());
+    }
+    let tick = ctx.tick();
+    ctx.log.collapsed(tick, "heal", &format!("reflex hurt (walled in to heal at hp {:.0})", ctx.bot.state().player.health));
+    ctx.sheltering = true;
+    let result = async {
+        let feet = ctx.feet();
+        for dy in [0, 1] {
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let cell = [feet[0] + dx, feet[1] + dy, feet[2] + dz];
+                if !solid(ctx, cell) {
+                    let _ = fill(ctx, cell).await;
+                }
+            }
+        }
+        let head = [feet[0], feet[1] + 2, feet[2]];
+        if !solid(ctx, head) {
+            let _ = fill(ctx, head).await;
+        }
+        ctx.doing = "walled in, healing".into();
+        for _ in 0..60 {
+            if ctx.bot.state().player.health >= until {
+                break;
+            }
+            if let Some(target) = ctx.threat() {
+                ctx.fight(target).await?;
+            }
+            eat(ctx).await?;
+            ctx.wait(20).await?;
+        }
+        Ok::<(), SkillError>(())
+    }
+    .await;
+    ctx.sheltering = false;
+    result
+}
+
+/// Digs a hole three deep under itself, seals it over the head and heals in it (eating) until its
+/// health is back to `until` or a minute has gone; then up again on blocks. Below the ground what
+/// lies on it (the dragon's breath, its fireballs' clouds) does not reach.
+pub async fn hole_and_heal(ctx: &mut Ctx, until: f32) -> SkillResult {
+    let tick = ctx.tick();
+    ctx.log.collapsed(tick, "heal", &format!("reflex hurt (in a hole to heal at hp {:.0})", ctx.bot.state().player.health));
+    let top = ctx.feet();
+    ctx.sheltering = true;
+    let result = async {
+        for depth in 1..=3 {
+            let below = [top[0], top[1] - depth, top[2]];
+            let under = [top[0], top[1] - depth - 1, top[2]];
+            if !solid(ctx, under) || ctx.bot.block_name(under).is_some_and(|b| b.contains("lava") || b.contains("water")) {
+                break;
+            }
+            if solid(ctx, below) && dig(ctx, below).await.is_err() {
+                break;
+            }
+            ctx.wait(8).await?;
+        }
+        let head = [ctx.feet()[0], ctx.feet()[1] + 2, ctx.feet()[2]];
+        if !solid(ctx, head) {
+            let _ = fill(ctx, head).await;
+        }
+        ctx.doing = "in a hole, healing".into();
+        for _ in 0..60 {
+            if ctx.bot.state().player.health >= until {
+                break;
+            }
+            eat(ctx).await?;
+            ctx.wait(20).await?;
+        }
+        Ok::<(), SkillError>(())
+    }
+    .await;
+    ctx.sheltering = false;
+    result?;
+    ctx.say(&format!("out of the hole at hp {:.0}", ctx.bot.state().player.health));
+    if ctx.feet()[1] < top[1] {
+        let head = [ctx.feet()[0], ctx.feet()[1] + 2, ctx.feet()[2]];
+        if solid(ctx, head) {
+            let _ = dig(ctx, head).await;
+        }
+        pillar_up(ctx, top[1]).await?;
+    }
+    Ok(())
+}
+
 /// Builds a pillar under itself up to a height: a jump, and at its top a block where the feet were.
 pub async fn pillar_up(ctx: &mut Ctx, to_y: i32) -> SkillResult {
     // By hand, straight up here (a pathfinder asked for the height climbs whatever is about).
@@ -424,8 +514,19 @@ fn near_and_seen(ctx: &Ctx, p: [i32; 3]) -> bool {
 
 /// Puts an item in the hand.
 pub async fn hold(ctx: &mut Ctx, item: &str) -> SkillResult {
-    let slot = ctx.bot.find_item(&id(item)).ok_or_else(|| SkillError::NotFound(format!("no {} in the bag", short(item))))?;
-    crate::ctx::bounded(ctx.bot.equip(slot, Destination::Hand)).await?;
+    // Twice: a swap the server refuses (the slot changed under it: an item used up, a bucket
+    // filled) is asked again once the inventory has settled.
+    for attempt in 0..2 {
+        let slot = ctx.bot.find_item(&id(item)).ok_or_else(|| SkillError::NotFound(format!("no {} in the bag", short(item))))?;
+        match crate::ctx::bounded(ctx.bot.equip(slot, Destination::Hand)).await {
+            Ok(()) => return Ok(()),
+            Err(e) if attempt == 0 && !matches!(e, acacia_bot::ActionError::Disconnected) => {
+                tracing::debug!(item, error = %e, "hold refused; again");
+                ctx.bot.wait_ticks(5).await?;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
     Ok(())
 }
 
@@ -759,11 +860,17 @@ pub async fn equip_best(ctx: &mut Ctx, kind: &str) {
 pub async fn equip_armor(ctx: &mut Ctx) -> SkillResult {
     let dest = [Destination::Head, Destination::Chest, Destination::Legs, Destination::Feet];
     for slot in 0..4 {
-        let worn = ctx.bot.state().inventory.armor.get(slot).and_then(|s| ctx.bot.state().item_name(s)).and_then(knowledge::armor).map_or(0, |(_, t)| t);
-        let best = ctx.bot.state().inventory.main.iter().filter_map(|s| ctx.bot.state().item_name(s)).filter_map(|n| knowledge::armor(n).filter(|(s, t)| *s == slot && *t > worn).map(|(_, t)| (t, n.to_owned()))).max();
-        if let Some((_, name)) = best
-            && let Some(from) = ctx.bot.find_item(&name)
-        {
+        let state = ctx.bot.state();
+        // A worn pumpkin stays (the endermen's look); it is no armor.
+        if state.inventory.armor.get(slot).and_then(|s| state.item_name(s)) == Some("minecraft:carved_pumpkin") {
+            continue;
+        }
+        // By tier, then by how enchanted.
+        let rank = |s: &acacia_bot::state::ItemStack| state.item_name(s).and_then(knowledge::armor).filter(|(at, _)| *at == slot).map(|(_, t)| (t, s.enchantments().iter().map(|(_, l)| *l as i32).sum::<i32>()));
+        let worn = state.inventory.armor.get(slot).and_then(rank).unwrap_or((0, 0));
+        let best = state.inventory.main.iter().enumerate().filter_map(|(i, s)| rank(s).filter(|r| *r > worn).map(|r| (r, i))).max();
+        if let Some((_, i)) = best {
+            let from = acacia_bot::items::SlotRef::Main(i as u8);
             crate::ctx::bounded(ctx.bot.equip(from, dest[slot])).await?;
             ctx.wait(2).await?;
         }
@@ -785,4 +892,119 @@ pub fn owns(ctx: &Ctx, item: &str) -> bool {
 /// Whether a log is about (for the status of the wood milestone).
 pub fn knows_logs(ctx: &Ctx) -> bool {
     !ctx.scan.nearest(ctx.feet(), MINE_RANGE, is_log, |_| false).is_empty()
+}
+
+/// The armor worn and the best sword, each with its enchantments (`protection 4`), for the log.
+pub fn gear_line(ctx: &Ctx) -> String {
+    let state = ctx.bot.state();
+    let describe = |stack: &acacia_bot::state::ItemStack| -> Option<String> {
+        let name = short(state.item_name(stack)?).to_owned();
+        let enchants: Vec<String> = stack
+            .enchantments()
+            .iter()
+            .map(|(id, lvl)| format!("{} {lvl}", knowledge::enchantment_name(*id)))
+            .collect();
+        Some(if enchants.is_empty() { name } else { format!("{name} ({})", enchants.join(", ")) })
+    };
+    let mut parts: Vec<String> = state.inventory.armor.iter().filter_map(describe).collect();
+    if let Some(sword) = state.inventory.main.iter().filter(|s| state.item_name(s).is_some_and(|n| n.ends_with("_sword"))).max_by_key(|s| s.enchantments().len()) {
+        parts.extend(describe(sword));
+    }
+    if parts.is_empty() { "nothing".into() } else { parts.join(", ") }
+}
+
+/// Gear an enchanting table is worth using on: armor and swords (and the bow).
+fn enchantable(name: &str) -> bool {
+    knowledge::armor(name).is_some() || name.ends_with("_sword") || name == "minecraft:bow"
+}
+
+/// The first main-inventory slot holding `name` with no enchantment yet.
+fn plain_slot(ctx: &Ctx, name: &str) -> Option<u8> {
+    let state = ctx.bot.state();
+    state.inventory.main.iter().position(|s| !s.is_empty() && state.item_name(s) == Some(name) && s.enchantments().is_empty()).map(|i| i as u8)
+}
+
+/// Enchants the plain armor and weapons in the bag at an enchanting table: the one placed before
+/// near here, else the bag's own set down with bookshelves round it (the ring two blocks out, a
+/// block of air between); each piece with the best option its levels and lapis allow. Then the best
+/// armor is put on.
+pub async fn enchant_gear(ctx: &mut Ctx) -> SkillResult {
+    let lapis = |ctx: &Ctx| count(&ctx.bot, "lapis_lazuli");
+    let todo: Vec<String> = {
+        let state = ctx.bot.state();
+        let mut names: Vec<String> = state
+            .inventory
+            .main
+            .iter()
+            .filter(|s| !s.is_empty() && s.enchantments().is_empty())
+            .filter_map(|s| state.item_name(s).filter(|n| enchantable(n)).map(str::to_owned))
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    };
+    if todo.is_empty() || lapis(ctx) == 0 || ctx.bot.state().player.xp_level < 1 {
+        return Ok(());
+    }
+    let feet = ctx.feet();
+    let table = match ctx.scan.nearest(feet, 16, |b| b == "minecraft:enchanting_table", |_| false).first() {
+        Some((p, _)) => *p,
+        None => {
+            if count(&ctx.bot, "enchanting_table") == 0 {
+                return Ok(());
+            }
+            let table = place_near(ctx, "enchanting_table").await?;
+            ctx.scan.poll(&ctx.bot);
+            let mut shelves = 0;
+            'ring: for dy in [0, 1] {
+                for dx in -2..=2i32 {
+                    for dz in -2..=2i32 {
+                        if dx.abs().max(dz.abs()) != 2 || count(&ctx.bot, "bookshelf") == 0 || shelves >= 15 {
+                            if shelves >= 15 || count(&ctx.bot, "bookshelf") == 0 {
+                                break 'ring;
+                            }
+                            continue;
+                        }
+                        let cell = [table[0] + dx, table[1] + dy, table[2] + dz];
+                        // The cell between it and the table must stay air.
+                        let between = [table[0] + dx.signum(), table[1] + dy, table[2] + dz.signum()];
+                        if !air(ctx, cell) || !air(ctx, between) {
+                            continue;
+                        }
+                        if crate::nether::place_at(ctx, "bookshelf", cell).await.is_ok() && ctx.bot.block_name(cell).is_some_and(|b| b.ends_with("bookshelf")) {
+                            shelves += 1;
+                        }
+                    }
+                }
+            }
+            ctx.say(&format!("enchanting table at {} {} {} with {shelves} bookshelves", table[0], table[1], table[2]));
+            table
+        }
+    };
+    ctx.doing = "enchant gear".into();
+    let mut done = Vec::new();
+    for name in todo {
+        let Some(slot) = plain_slot(ctx, &name) else { continue };
+        let mut result = None;
+        for option in (0..3usize).rev() {
+            if lapis(ctx) < option as u32 + 1 || ctx.bot.state().player.xp_level < option as i32 + 1 {
+                continue;
+            }
+            match crate::ctx::bounded(ctx.bot.enchant(table, acacia_bot::items::SlotRef::Main(slot), option)).await {
+                Ok(()) => {
+                    result = Some(option);
+                    break;
+                }
+                Err(e) => tracing::debug!(item = %name, option, error = %e, "enchant option refused"),
+            }
+            ctx.wait(2).await?;
+        }
+        if let Some(option) = result {
+            done.push(format!("{} (option {})", short(&name), option + 1));
+        }
+        ctx.wait(2).await?;
+    }
+    equip_armor(ctx).await?;
+    ctx.say(&format!("enchanted: {}; worn: {}", if done.is_empty() { "nothing".into() } else { done.join(", ") }, gear_line(ctx)));
+    Ok(())
 }

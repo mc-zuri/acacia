@@ -107,22 +107,13 @@ async fn play(server: &mut Instance, options: &SessionOptions, name: &str, dir: 
         bot.wait_ticks(1).await.map_err(|e| e.to_string())?;
     }
     bot.wait_ticks(20).await.map_err(|e| e.to_string())?;
-    for command in options.stage.kit {
-        bot.client().command(command);
-        bot.wait_ticks(3).await.map_err(|e| e.to_string())?;
-        // A teleport into another dimension: the next commands (effects) wait until it has arrived.
-        if command.contains(" in the_end ") {
-            for _ in 0..600 {
-                if bot.state().player.dimension == 2 && bot.movement().is_some_and(|m| m.is_started()) {
-                    break;
-                }
-                bot.wait_ticks(1).await.map_err(|e| e.to_string())?;
-            }
-        }
-    }
-    bot.wait_ticks(20).await.map_err(|e| e.to_string())?;
     let memory = Memory { reached: options.stage.reached.iter().map(|s| s.to_string()).collect(), ..Memory::default() };
     let mut ctx = Ctx::new(bot, log, memory);
+    ctx.scan.poll(&ctx.bot);
+    for command in options.stage.kit {
+        kit_step(&mut ctx, command).await.map_err(|e| e.to_string())?;
+    }
+    ctx.bot.wait_ticks(20).await.map_err(|e| e.to_string())?;
     // The late stages play their own step: a death gives the kit again (into the End for the dragon).
     if matches!(options.stage.id, "nether" | "eyes" | "dragon") {
         ctx.after_death = options.stage.kit.iter().map(|c| c.to_string()).collect();
@@ -130,6 +121,8 @@ async fn play(server: &mut Instance, options: &SessionOptions, name: &str, dir: 
     ctx.scan.poll(&ctx.bot);
     if !options.stage.kit.is_empty() {
         let line = format!("kit: {}", crate::milestones::stock(&ctx));
+        ctx.say(&line);
+        let line = format!("worn: {}", crate::skills::gear_line(&ctx));
         ctx.say(&line);
     }
     let mut run = Run::new(&options.until, options.max_ticks);
@@ -142,5 +135,44 @@ async fn play(server: &mut Instance, options: &SessionOptions, name: &str, dir: 
     let summary = format!("play stopped: {:?}; milestones {:?}; {} deaths", result.outcome, result.milestones.iter().map(|(m, t, _)| format!("{m}@{t}")).collect::<Vec<_>>(), result.deaths);
     ctx.say(&summary);
     ctx.bot.disconnect().await;
+    Ok(())
+}
+
+/// One step of a stage's kit: a command, or one the bot does itself: `@wear <item> <head|chest|
+/// legs|feet>` (the piece put on), `@enchant` (its plain gear enchanted at a table it sets up).
+/// A command into the End waits there until the player has arrived.
+pub async fn kit_step(ctx: &mut Ctx, command: &str) -> Result<(), crate::ctx::SkillError> {
+    use acacia_bot::survival::Destination;
+    if let Some(rest) = command.strip_prefix("@wear ") {
+        let (item, slot) = rest.split_once(' ').unwrap_or((rest, "chest"));
+        let to = match slot {
+            "head" => Destination::Head,
+            "legs" => Destination::Legs,
+            "feet" => Destination::Feet,
+            _ => Destination::Chest,
+        };
+        if let Some(from) = ctx.bot.find_item(item)
+            && let Err(e) = ctx.bot.equip(from, to).await
+        {
+            tracing::warn!(item, error = %e, "kit: could not wear");
+        }
+    } else if command == "@enchant" {
+        match crate::skills::enchant_gear(ctx).await {
+            Err(e) if e.fatal() => return Err(e),
+            Err(e) => ctx.say(&format!("kit: enchanting failed: {e}")),
+            Ok(()) => {}
+        }
+    } else {
+        ctx.bot.client().command(command);
+    }
+    ctx.bot.wait_ticks(3).await?;
+    if command.contains(" in the_end ") {
+        for _ in 0..600 {
+            if ctx.bot.state().player.dimension == 2 && ctx.bot.movement().is_some_and(|m| m.is_started()) {
+                break;
+            }
+            ctx.bot.wait_ticks(1).await?;
+        }
+    }
     Ok(())
 }
