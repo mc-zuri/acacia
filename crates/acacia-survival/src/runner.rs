@@ -55,7 +55,7 @@ impl Run {
                 still += 1;
                 if still >= 20 {
                     still = 0;
-                    if ctx.wait(20).await.is_err() && ctx.alive().is_ok() {
+                    if matches!(ctx.wait(20).await, Err(SkillError::Disconnected)) {
                         return Outcome::Disconnected;
                     }
                 }
@@ -63,6 +63,11 @@ impl Run {
                 still = 0;
             }
             last_tick = ctx.tick();
+            // Stuck outside a milestone's work (its recovery, a meal): cleared here, never left to fail
+            // every step after.
+            if ctx.stuck.is_some() {
+                unstick(ctx).await;
+            }
             if ctx.tick() - start_tick > self.max_ticks {
                 ctx.say(&format!("out of ticks ({})", self.max_ticks));
                 return Outcome::OutOfTicks;
@@ -135,22 +140,7 @@ impl Run {
                     if let SkillError::Stuck(_) = e {
                         // A fresh start: the watch on the spot begins again, and the spot is left by the
                         // next try's plan.
-                        ctx.stuck = None;
-                        ctx.stuck_anchor = ([0; 3], 0, 0);
-                        ctx.progress.progressed(ctx.tick());
-                        let body = ctx.report_body();
-                        let tick = ctx.tick();
-                        ctx.log.report(tick, "stuck", &format!("{e}"), body);
-                        // Off the spot before the next try, so it does not start where it stuck.
-                        let feet = ctx.feet();
-                        let mut opts = crate::ctx::walk_opts();
-                        opts.give_up_ticks = Some(600);
-                        if let Err(e) = ctx.walk_with(Goal::Away(feet, 16.0), opts).await {
-                            if e.fatal() {
-                                continue;
-                            }
-                            ctx.say(&format!("not off the stuck spot: {e}"));
-                        }
+                        unstick(ctx).await;
                     }
                     ctx.note_error(&e);
                     let n = failures.entry(m.id).or_insert(0);
@@ -265,4 +255,23 @@ async fn recover(ctx: &mut Ctx) -> bool {
     }
     ctx.say(&line);
     !matches!(ctx.alive(), Err(SkillError::Disconnected))
+}
+
+/// Clears a stuck: the watch on the spot starts again, a report is written, and the player walks sixteen
+/// blocks off so the next try does not start where it stuck.
+async fn unstick(ctx: &mut Ctx) {
+    let Some(why) = ctx.stuck.take() else { return };
+    ctx.stuck_anchor = ([0; 3], 0, 0);
+    ctx.progress.progressed(ctx.tick());
+    let body = ctx.report_body();
+    let tick = ctx.tick();
+    ctx.log.report(tick, "stuck", &format!("STUCK: {why}"), body);
+    let feet = ctx.feet();
+    let mut opts = crate::ctx::walk_opts();
+    opts.give_up_ticks = Some(600);
+    if let Err(e) = ctx.walk_with(Goal::Away(feet, 16.0), opts).await
+        && !e.fatal()
+    {
+        ctx.say(&format!("not off the stuck spot: {e}"));
+    }
 }
