@@ -517,6 +517,32 @@ pub async fn fight_dragon(ctx: &mut Ctx) -> SkillResult {
                 .or_else(|| state.entities.nearest(&me, |e| wanted(ctx, e)))
                 .map(|e| e.runtime_id)
         });
+        // None left to shoot but some open ones stand (each given up after its misses, a shot cut
+        // short by the breath counting as one): another round at them, now and then.
+        let crystal = if crystal.is_none() && ctx.tick() >= ctx.crystal_retry_at {
+            let state = ctx.bot.state();
+            let open_left: Vec<u64> = state
+                .entities
+                .iter()
+                .filter(|e| short(&e.kind) == "ender_crystal" && e.distance_sq(&me) < 64.0 * 64.0 && open(ctx, e) && ctx.shots.get(&e.runtime_id).is_some_and(|n| *n >= 10 && *n < 99))
+                .map(|e| e.runtime_id)
+                .collect();
+            if open_left.is_empty() {
+                crystal
+            } else {
+                for c in &open_left {
+                    ctx.shots.insert(*c, 0);
+                    ctx.spot_misses.remove(c);
+                    ctx.shot_spots.remove(c);
+                }
+                ctx.crystal_retry_at = ctx.tick() + 2000;
+                let line = format!("another round at the {} crystals left standing", open_left.len());
+                ctx.say(&line);
+                open_left.first().copied()
+            }
+        } else {
+            crystal
+        };
         ctx.crystal_target = crystal;
         // Landed: nothing comes before the sword.
         let perched = dragon.is_some_and(|(d, _)| ctx.entity(d).is_some_and(|e| e.position.y < 75.0 && e.position.x.hypot(e.position.z) < 12.0));
