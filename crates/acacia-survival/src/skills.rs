@@ -178,6 +178,11 @@ const JUNK: [&str; 14] = [
     "dirt", "leaf_litter", "gravel", "sand", "andesite", "diorite", "granite", "tuff", "cobbled_deepslate", "netherrack", "rotten_flesh",
     "wheat_seeds", "short_grass", "poisonous_potato",
 ];
+/// Whether an item is one of the [`JUNK`] the bag throws away first.
+pub fn is_junk(name: &str) -> bool {
+    JUNK.contains(&short(name))
+}
+
 /// Free main-inventory slots kept.
 const FREE_SLOTS: usize = 4;
 

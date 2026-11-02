@@ -460,7 +460,10 @@ impl Ctx {
             self.status();
         }
         if tick % 100 == 0 {
-            let owned = crate::planner::owned_all(&self.bot);
+            // Junk the digging brings in (deepslate, dirt, netherrack) is no progress: a player mining
+            // round and round in one spot would never be seen stuck.
+            let owned: Vec<(String, u32)> =
+                crate::planner::owned_all(&self.bot).into_iter().filter(|(n, _)| !crate::skills::is_junk(n) && !matches!(crate::knowledge::short(n), "cobblestone" | "cobbled_deepslate" | "stone")).collect();
             if let Some((kind, diagnosis)) = self.progress.check(tick, &owned) {
                 let body = self.report_body();
                 self.log.report(tick, kind, &format!("{diagnosis}; doing {}", self.doing), body);
