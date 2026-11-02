@@ -161,6 +161,8 @@ pub struct Ctx {
     pub aim_side: HashMap<u64, f32>,
     /// Caged crystals (their block) a tower has been put up beside already.
     pub uncaged: Vec<[i32; 3]>,
+    /// Caged crystals put off until this tick (the dragon was about).
+    pub cage_later: HashMap<u64, u64>,
     /// The dragon died in this run.
     pub dragon_killed: bool,
     /// The server's last death message for the player (`death.attack.zombie`).
@@ -214,6 +216,7 @@ impl Ctx {
             last_miss: None,
             aim_side: HashMap::new(),
             uncaged: Vec::new(),
+            cage_later: HashMap::new(),
             after_death: Vec::new(),
             heartbeat: wall_watchdog(&log_name),
             last_status: 0,

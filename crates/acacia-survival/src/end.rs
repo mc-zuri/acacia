@@ -486,13 +486,21 @@ pub async fn fight_dragon(ctx: &mut Ctx) -> SkillResult {
             );
             ctx.say(&line);
         }
-        let kept = ctx.crystal_target.filter(|c| ctx.entity(*c).is_some() && ctx.shots.get(c).is_none_or(|n| *n < 10));
-        let crystal = kept.or_else(|| ctx
-            .bot
-            .state()
-            .entities
-            .nearest(&me, |e| short(&e.kind) == "ender_crystal" && e.distance_sq(&me) < 64.0 * 64.0 && ctx.shots.get(&e.runtime_id).is_none_or(|n| *n < 10))
-            .map(|e| e.runtime_id));
+        let now = ctx.tick();
+        let later = |ctx: &Ctx, c: u64| ctx.cage_later.get(&c).is_some_and(|t| *t > now);
+        let kept = ctx.crystal_target.filter(|c| ctx.entity(*c).is_some() && ctx.shots.get(c).is_none_or(|n| *n < 10) && !later(ctx, *c));
+        // The open ones first (an arrow takes them); the caged ones, a tower each, once none is left.
+        let wanted = |ctx: &Ctx, e: &acacia_bot::state::Entity| short(&e.kind) == "ender_crystal" && e.distance_sq(&me) < 64.0 * 64.0 && ctx.shots.get(&e.runtime_id).is_none_or(|n| *n < 10) && !later(ctx, e.runtime_id);
+        let open = |ctx: &Ctx, e: &acacia_bot::state::Entity| !caged(ctx, [e.position.x, e.position.y, e.position.z]);
+        let kept = kept.filter(|c| ctx.entity(*c).is_some_and(|e| open(ctx, e)) || !ctx.bot.state().entities.iter().any(|e| wanted(ctx, e) && open(ctx, e)));
+        let crystal = kept.or_else(|| {
+            let state = ctx.bot.state();
+            state
+                .entities
+                .nearest(&me, |e| wanted(ctx, e) && open(ctx, e))
+                .or_else(|| state.entities.nearest(&me, |e| wanted(ctx, e)))
+                .map(|e| e.runtime_id)
+        });
         ctx.crystal_target = crystal;
         // Landed: nothing comes before the sword.
         let perched = dragon.is_some_and(|(d, _)| ctx.entity(d).is_some_and(|e| e.position.y < 75.0 && e.position.x.hypot(e.position.z) < 12.0));
@@ -679,7 +687,10 @@ async fn far_shots(ctx: &mut Ctx, c: u64) -> SkillResult {
             perched || d.distance_sq(&me) > 40.0 * 40.0
         });
         if !calm {
-            ctx.wait(20).await?;
+            // Later; the open ones meanwhile.
+            let until = ctx.tick() + 600;
+            ctx.cage_later.insert(c, until);
+            ctx.crystal_target = None;
             return Ok(());
         }
         ctx.uncaged.push(cell);
