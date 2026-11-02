@@ -258,12 +258,19 @@ impl Ctx {
     }
 
     pub fn feet(&self) -> [i32; 3] {
-        if let Some(p) = self.bot.block_position() {
-            return p;
-        }
-        let p = &self.bot.state().player.position;
-        // The player's position is its eyes.
-        [p.x.floor() as i32, (p.y - 1.62).floor() as i32, p.z.floor() as i32]
+        let cell = if let Some(p) = self.bot.block_position() {
+            p
+        } else {
+            let p = &self.bot.state().player.position;
+            // The player's position is its eyes.
+            [p.x.floor() as i32, (p.y - 1.62).floor() as i32, p.z.floor() as i32]
+        };
+        // On a block lower than a full one (soul sand, mud, a slab), the floor of the feet's height is
+        // that block's own cell: the feet are in the one above it, where a path starts.
+        // (As the pathfinder takes it: the feet half a block or more up the cell; a carpet's or a
+        // snow layer's player is still in its cell.)
+        let height = self.bot.movement().and_then(|m| m.position()).map_or(self.bot.state().player.position.y - 1.62, |p| p[1]);
+        if height - cell[1] as f32 >= 0.5 && crate::skills::solid(self, cell) { [cell[0], cell[1] + 1, cell[2]] } else { cell }
     }
 
     /// Where the player's eyes are: the simulation's position (the tracked one follows the server, which
