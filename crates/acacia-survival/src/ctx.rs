@@ -528,7 +528,24 @@ impl Ctx {
             "errors": self.errors.iter().rev().take(20).collect::<Vec<_>>(),
             "memory": serde_json::to_value(&self.memory).unwrap_or_default(),
             "time_of_day": self.bot.state().environment.time,
+            "around": self.around(),
         })
+    }
+
+    /// The blocks round the feet (3 by 3, from one under to two over), each `dx,dy,dz name`: what holds
+    /// a stuck player where it is.
+    fn around(&self) -> Vec<String> {
+        let f = self.feet();
+        let mut out = Vec::new();
+        for dy in -1..=2 {
+            for dx in -1..=1 {
+                for dz in -1..=1 {
+                    let name = self.bot.block_name([f[0] + dx, f[1] + dy, f[2] + dz]).map_or("?".to_owned(), |b| crate::knowledge::short(b).to_owned());
+                    out.push(format!("{dx},{dy},{dz} {name}"));
+                }
+            }
+        }
+        out
     }
 
     pub fn note_error(&mut self, e: &SkillError) {
