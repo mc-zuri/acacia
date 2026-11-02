@@ -258,19 +258,20 @@ pub async fn hide_and_heal(ctx: &mut Ctx, until: f32) -> SkillResult {
     let tick = ctx.tick();
     ctx.log.collapsed(tick, "heal", &format!("reflex hurt (walled in to heal at hp {:.0})", ctx.bot.state().player.health));
     ctx.sheltering = true;
+    let mut placed: Vec<[i32; 3]> = Vec::new();
     let result = async {
         let feet = ctx.feet();
         for dy in [0, 1] {
             for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                 let cell = [feet[0] + dx, feet[1] + dy, feet[2] + dz];
-                if !solid(ctx, cell) {
-                    let _ = fill(ctx, cell).await;
+                if !solid(ctx, cell) && fill(ctx, cell).await.is_ok() {
+                    placed.push(cell);
                 }
             }
         }
         let head = [feet[0], feet[1] + 2, feet[2]];
-        if !solid(ctx, head) {
-            let _ = fill(ctx, head).await;
+        if !solid(ctx, head) && fill(ctx, head).await.is_ok() {
+            placed.push(head);
         }
         ctx.doing = "walled in, healing".into();
         for _ in 0..60 {
@@ -287,7 +288,14 @@ pub async fn hide_and_heal(ctx: &mut Ctx, until: f32) -> SkillResult {
     }
     .await;
     ctx.sheltering = false;
-    result
+    result?;
+    // Out again: the walls taken down (an arrow shot from inside meets them; a blow cannot reach out).
+    for cell in placed {
+        if solid(ctx, cell) {
+            let _ = dig(ctx, cell).await;
+        }
+    }
+    Ok(())
 }
 
 /// Digs a hole three deep under itself, seals it over the head and heals in it (eating) until its

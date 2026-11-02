@@ -320,6 +320,10 @@ pub async fn farm(ctx: &mut Ctx, spot: [i32; 3], mobs: &[&str], item: &str, n: u
         }
         turn_tick = ctx.tick();
         ctx.alive()?;
+        // What lies about (rods dropped at a death here, a kill's drops the last collect missed).
+        if let Some(drop) = ctx.drops_near(ctx.feet(), 10.0).first().copied() {
+            skills::collect(ctx, drop).await?;
+        }
         // Hurt: healed walled in before the next one (blazes and skeletons wear the player down).
         if ctx.bot.state().player.health < 10.0 {
             skills::hide_and_heal(ctx, 18.0).await?;
