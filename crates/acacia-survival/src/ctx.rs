@@ -634,8 +634,33 @@ impl Ctx {
                 }
                 return Ok(());
             }
+            // A critical blow: a jump, and the swing on the way down (half again the damage), when the
+            // mob is in reach and the player stands on the ground; then the mob's guard after a hit
+            // waited out. Swinging every tick wasted most blows on that guard.
+            let in_reach = self.entity(target).is_some_and(|e| e.distance_sq(&self.me()) < 3.0 * 3.0);
+            let grounded = self.bot.movement().is_some_and(|m| m.on_ground());
+            if in_reach && grounded && !self.sheltering {
+                if let Some(c) = self.bot.controls() {
+                    c.jump = true;
+                }
+                self.step().await?;
+                self.step().await?;
+                if let Some(c) = self.bot.controls() {
+                    c.jump = false;
+                }
+                for _ in 0..4 {
+                    self.step().await?;
+                }
+            }
             match crate::ctx::bounded(self.bot.attack(target)).await {
-                Ok(()) => self.step().await?,
+                Ok(()) => {
+                    self.step().await?;
+                    if in_reach {
+                        for _ in 0..3 {
+                            self.step().await?;
+                        }
+                    }
+                }
                 Err(ActionError::Disconnected) => return Err(SkillError::Disconnected),
                 Err(_) => {
                     // Out of reach or out of sight: one tick closer.
