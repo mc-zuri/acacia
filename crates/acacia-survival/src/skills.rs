@@ -870,6 +870,15 @@ pub async fn smelt(ctx: &mut Ctx, input: &str, n: u32) -> SkillResult {
 }
 
 /// Hunts mobs for an item.
+/// The colour (wool's data value, a sheep's colour) of a wool item: white 0 to black 15.
+fn wool_colour(item: &str) -> Option<i8> {
+    const COLOURS: [&str; 16] = [
+        "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black",
+    ];
+    let colour = short(item).strip_suffix("_wool")?;
+    COLOURS.iter().position(|c| *c == colour).map(|i| i as i8)
+}
+
 pub async fn hunt(ctx: &mut Ctx, mobs: &[&str], item: &str, n: u32) -> SkillResult {
     let item = id(item);
     let start = count(&ctx.bot, &item);
@@ -878,7 +887,14 @@ pub async fn hunt(ctx: &mut Ctx, mobs: &[&str], item: &str, n: u32) -> SkillResu
     while count(&ctx.bot, &item) < start + n {
         ctx.alive()?;
         let me = ctx.me();
-        let target = ctx.bot.state().entities.nearest(&me, |e| mobs.contains(&e.kind.as_str()) && e.distance_sq(&me) < 80.0 * 80.0).map(|e| (e.runtime_id, e.feet()));
+        // Wool of a colour from a sheep of that colour (a sheep drops its own).
+        let colour = wool_colour(&item);
+        let target = ctx
+            .bot
+            .state()
+            .entities
+            .nearest(&me, |e| mobs.contains(&e.kind.as_str()) && e.distance_sq(&me) < 80.0 * 80.0 && colour.is_none_or(|c| e.metadata.color() == c))
+            .map(|e| (e.runtime_id, e.feet()));
         let Some((target, at)) = target else {
             explored += 1;
             if explored > 8 {
@@ -1210,4 +1226,15 @@ async fn open_tunnel_cell(ctx: &mut Ctx, cell: [i32; 3]) -> SkillResult {
         let _ = fill(ctx, floor).await;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn wool_colours_are_the_sheep_s() {
+        assert_eq!(super::wool_colour("minecraft:white_wool"), Some(0));
+        assert_eq!(super::wool_colour("minecraft:light_gray_wool"), Some(8));
+        assert_eq!(super::wool_colour("minecraft:black_wool"), Some(15));
+        assert_eq!(super::wool_colour("minecraft:beef"), None);
+    }
 }
