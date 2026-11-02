@@ -277,7 +277,14 @@ pub async fn hide_and_heal(ctx: &mut Ctx, until: f32) -> SkillResult {
     ctx.sheltering = true;
     let mut placed: Vec<[i32; 3]> = Vec::new();
     let result = async {
+        // A golden apple first (its absorption and regeneration carry it through the building), then
+        // the roof (a blaze's fireballs come from above), then the walls.
+        eat(ctx).await?;
         let feet = ctx.feet();
+        let head = [feet[0], feet[1] + 2, feet[2]];
+        if !solid(ctx, head) && fill(ctx, head).await.is_ok() {
+            placed.push(head);
+        }
         // All eight round it, at both heights: a mob reaches in across an open corner.
         for dy in [0, 1] {
             for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
@@ -286,10 +293,6 @@ pub async fn hide_and_heal(ctx: &mut Ctx, until: f32) -> SkillResult {
                     placed.push(cell);
                 }
             }
-        }
-        let head = [feet[0], feet[1] + 2, feet[2]];
-        if !solid(ctx, head) && fill(ctx, head).await.is_ok() {
-            placed.push(head);
         }
         ctx.doing = "walled in, healing".into();
         for _ in 0..60 {
