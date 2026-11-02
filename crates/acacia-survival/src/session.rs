@@ -110,18 +110,13 @@ async fn play(server: &mut Instance, options: &SessionOptions, name: &str, dir: 
     let memory = Memory { reached: options.stage.reached.iter().map(|s| s.to_string()).collect(), ..Memory::default() };
     let mut ctx = Ctx::new(bot, log, memory);
     ctx.scan.poll(&ctx.bot);
-    for command in options.stage.kit {
-        kit_step(&mut ctx, command).await.map_err(|e| e.to_string())?;
+    for command in kit_commands(options.stage.kit) {
+        kit_step(&mut ctx, &command).await.map_err(|e| e.to_string())?;
     }
     ctx.bot.wait_ticks(20).await.map_err(|e| e.to_string())?;
     // The late stages play their own step: a death gives the kit again (into the End for the dragon).
     if matches!(options.stage.id, "nether" | "eyes" | "dragon") {
-        ctx.after_death = options
-            .stage
-            .kit
-            .iter()
-            .flat_map(|c| if *c == "@enchant" { crate::stages::quick_enchant(options.stage.id) } else { vec![c.to_string()] })
-            .collect();
+        ctx.after_death = kit_commands(options.stage.kit);
     }
     ctx.scan.poll(&ctx.bot);
     if !options.stage.kit.is_empty() {
@@ -161,6 +156,12 @@ pub async fn kit_step(ctx: &mut Ctx, command: &str) -> Result<(), crate::ctx::Sk
         {
             tracing::warn!(item, error = %e, "kit: could not wear");
         }
+    } else if let Some(slot) = command.strip_prefix("@select ") {
+        if let Ok(slot) = slot.trim().parse::<u8>()
+            && let Err(e) = ctx.bot.select_hotbar(slot)
+        {
+            tracing::warn!(slot, error = %e, "kit: could not select the slot");
+        }
     } else if command == "@enchant" {
         match crate::skills::enchant_gear(ctx).await {
             Err(e) if e.fatal() => return Err(e),
@@ -180,4 +181,12 @@ pub async fn kit_step(ctx: &mut Ctx, command: &str) -> Result<(), crate::ctx::Sk
         }
     }
     Ok(())
+}
+
+/// A stage's kit with its `@gear <tier>` written out (stages::best_gear).
+fn kit_commands(kit: &[&str]) -> Vec<String> {
+    kit.iter().flat_map(|c| match c.strip_prefix("@gear ") {
+        Some(tier) => crate::stages::best_gear(tier),
+        None => vec![c.to_string()],
+    }).collect()
 }

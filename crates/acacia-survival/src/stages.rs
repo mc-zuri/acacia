@@ -82,16 +82,10 @@ pub static STAGES: [Stage; 8] = [
 macro_rules! late_kit {
     ($($extra:expr),* $(,)?) => {
         &[
-            // Iron armor, enchanted by the bot at a table of its own (`@enchant`, at the kit's end),
-            // as the diamonds stage's enchanting leaves it.
-            "give @s iron_helmet", "give @s iron_chestplate", "give @s iron_leggings", "give @s iron_boots",
-            "give @s enchanting_table", "give @s bookshelf 15", "give @s lapis_lazuli 64", "xp 100L @s",
+            // Armor, sword, bow and pickaxe come enchanted with the stage's `@gear` (best_gear).
             "replaceitem entity @s slot.weapon.offhand 0 shield",
-            "give @s diamond_pickaxe",
-            "give @s diamond_sword",
             "give @s iron_axe",
             "give @s iron_shovel",
-            "give @s bow",
             "give @s arrow 64",
             "give @s arrow 64",
             "give @s cooked_beef 64",
@@ -109,9 +103,9 @@ macro_rules! late_kit {
     };
 }
 
-const NETHER_KIT: &[&str] = late_kit!("give @s obsidian 10", "give @s flint_and_steel", "give @s golden_apple 4", "@enchant", "give @s golden_boots", "@wear minecraft:golden_boots feet");
-const EYES_KIT: &[&str] = late_kit!("give @s blaze_rod 12", "give @s ender_pearl 16", "give @s ender_pearl 8", "@enchant", "give @s golden_boots", "@wear minecraft:golden_boots feet");
-const DRAGON_KIT: &[&str] = late_kit!("clear @s bed", "give @s diamond_chestplate", "give @s diamond_leggings", "give @s diamond_boots", "give @s cobblestone 64", "give @s cobblestone 64", "give @s golden_apple 12", "@enchant", "replaceitem entity @s slot.armor.head 0 carved_pumpkin", "execute in the_end run tp @s 0 100 30", "spreadplayers 0 30 0 4 @s", "effect @s slow_falling 10 0", "effect @s resistance 20 4");
+const NETHER_KIT: &[&str] = late_kit!("give @s obsidian 10", "give @s flint_and_steel", "give @s golden_apple 4", "@gear iron");
+const EYES_KIT: &[&str] = late_kit!("give @s blaze_rod 12", "give @s ender_pearl 16", "give @s ender_pearl 8", "@gear iron");
+const DRAGON_KIT: &[&str] = late_kit!("clear @s bed", "give @s cobblestone 64", "give @s cobblestone 64", "give @s golden_apple 12", "@gear diamond", "replaceitem entity @s slot.armor.head 0 carved_pumpkin", "execute in the_end run tp @s 0 100 30", "spreadplayers 0 30 0 4 @s", "effect @s slow_falling 10 0", "effect @s resistance 20 4");
 
 pub fn stage(id: &str) -> Option<&'static Stage> {
     STAGES.iter().find(|s| s.id == id)
@@ -133,7 +127,54 @@ mod tests {
     }
 }
 
-/// What stands for `@enchant` in a kit given again after a death: the same gear enchanted at once
+/// The enchanted gear a kit's `@gear <tier>` gives: each piece put in a hotbar slot of its own, that
+/// slot selected (`/enchant` takes the item in hand), enchanted with the best a slot takes, and armor put
+/// on. Iron armor goes with golden boots (piglins leave a player in gold alone); diamond with diamond.
+pub fn best_gear(tier: &str) -> Vec<String> {
+    const ARMOR: &[&str] = &["protection 4", "unbreaking 3", "mending 1"];
+    let pieces: [(&str, &str, &[&str]); 4] = if tier == "diamond" {
+        [
+            ("carved_pumpkin", "head", &[]),
+            ("diamond_chestplate", "chest", &[]),
+            ("diamond_leggings", "legs", &[]),
+            ("diamond_boots", "feet", &["feather_falling 4", "depth_strider 3"]),
+        ]
+    } else {
+        [
+            ("iron_helmet", "head", &["respiration 3", "aqua_affinity 1"]),
+            ("iron_chestplate", "chest", &[]),
+            ("iron_leggings", "legs", &[]),
+            ("golden_boots", "feet", &["feather_falling 4", "depth_strider 3"]),
+        ]
+    };
+    let mut out = vec!["@select 0".to_owned()];
+    for (item, slot, extra) in pieces {
+        out.push(format!("replaceitem entity @s slot.hotbar 0 {item}"));
+        // A pumpkin takes no enchantment (it is for the endermen); the dragon's head goes without.
+        if item != "carved_pumpkin" {
+            for e in ARMOR.iter().chain(extra) {
+                out.push(format!("enchant @s {e}"));
+            }
+        }
+        out.push(format!("@wear minecraft:{item} {slot}"));
+    }
+    let tools: [(u8, &str, &[&str]); 3] = [
+        (0, "diamond_sword", &["sharpness 5", "unbreaking 3", "looting 3", "fire_aspect 2", "mending 1"]),
+        (1, "bow", &["power 5", "unbreaking 3", "infinity 1", "flame 1"]),
+        (2, "diamond_pickaxe", &["efficiency 5", "unbreaking 3", "fortune 3", "mending 1"]),
+    ];
+    for (slot, item, enchants) in tools {
+        out.push(format!("@select {slot}"));
+        out.push(format!("replaceitem entity @s slot.hotbar {slot} {item}"));
+        for e in enchants {
+            out.push(format!("enchant @s {e}"));
+        }
+    }
+    out.push("@select 0".to_owned());
+    out
+}
+
+/// What stands for `@enchant` in a kit given again after a death/// What stands for `@enchant` in a kit given again after a death: the same gear enchanted at once
 /// by command (each piece put in the hand, enchanted, worn), so the player is back in the fight
 /// without another round at the table; the first kit enchants for real.
 pub fn quick_enchant(stage: &str) -> Vec<String> {
