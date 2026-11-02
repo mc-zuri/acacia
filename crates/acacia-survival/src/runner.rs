@@ -141,6 +141,16 @@ impl Run {
                         let body = ctx.report_body();
                         let tick = ctx.tick();
                         ctx.log.report(tick, "stuck", &format!("{e}"), body);
+                        // Off the spot before the next try, so it does not start where it stuck.
+                        let feet = ctx.feet();
+                        let mut opts = crate::ctx::walk_opts();
+                        opts.give_up_ticks = Some(600);
+                        if let Err(e) = ctx.walk_with(Goal::Away(feet, 16.0), opts).await {
+                            if e.fatal() {
+                                continue;
+                            }
+                            ctx.say(&format!("not off the stuck spot: {e}"));
+                        }
                     }
                     ctx.note_error(&e);
                     let n = failures.entry(m.id).or_insert(0);
