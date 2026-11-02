@@ -139,7 +139,7 @@ fn food_done(ctx: &Ctx) -> bool {
 }
 
 /// Hunts animals, then cooks what it got.
-async fn food(ctx: &mut Ctx) -> SkillResult {
+pub async fn food(ctx: &mut Ctx) -> SkillResult {
     let mut rounds = 0;
     while food_in_bag(ctx) < FOOD_POINTS {
         rounds += 1;

@@ -68,6 +68,25 @@ impl Run {
             if ctx.stuck.is_some() {
                 unstick(ctx).await;
             }
+            // Out of food and getting hungry (the food went at a death): more hunted first, whatever the
+            // milestone; with none the player cannot heal, and walls up to heal for nothing.
+            if ctx.dimension() == crate::nether::OVERWORLD
+                && crate::milestones::food_in_bag(ctx) < 8
+                && ctx.bot.state().player.hunger < 16.0
+                && ctx.memory.reached("food")
+                && ctx.alive().is_ok()
+            {
+                ctx.say("out of food: hunting more");
+                match crate::milestones::food(ctx).await {
+                    Err(SkillError::Disconnected) => return Outcome::Disconnected,
+                    Err(e) => {
+                        ctx.note_error(&e);
+                        let _ = ctx.wait(100).await;
+                    }
+                    Ok(()) => {}
+                }
+                continue;
+            }
             if ctx.tick() - start_tick > self.max_ticks {
                 ctx.say(&format!("out of ticks ({})", self.max_ticks));
                 return Outcome::OutOfTicks;

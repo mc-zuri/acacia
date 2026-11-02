@@ -280,6 +280,15 @@ pub async fn hide_and_heal(ctx: &mut Ctx, until: f32) -> SkillResult {
     if building_block(ctx).is_none() {
         return Ok(());
     }
+    // Nothing heals the player under 18 food with nothing to eat (or a golden apple): walls would only
+    // hold it, and use up its blocks, to no end.
+    let can_heal = ctx.bot.state().player.hunger >= 18.0
+        || crate::milestones::food_in_bag(ctx) > 0
+        || count(&ctx.bot, "golden_apple") > 0
+        || ctx.bot.state().player.effects.iter().any(|e| matches!(e.id, 6 | 10)); // instant health, regeneration
+    if !can_heal {
+        return Ok(());
+    }
     let tick = ctx.tick();
     ctx.log.collapsed(tick, "heal", &format!("reflex hurt (walled in to heal at hp {:.0})", ctx.bot.state().player.health));
     ctx.sheltering = true;
