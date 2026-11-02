@@ -10,6 +10,9 @@ use crate::Bot;
 const SPAWN_WAIT_TICKS: u32 = 100;
 /// Solid entities this near the feet (blocks) take part in the tick: more than a tick's travel.
 const SOLID_REACH: f32 = 4.0;
+/// The most block actions BDS takes in one `PlayerAuthInput` (more, and it ends the connection:
+/// "too many input elements, expected no more than 100").
+const MAX_BLOCK_ACTIONS: usize = 100;
 
 impl Bot {
     /// One client tick: scheduled actions, then idle input or the physics simulation.
@@ -122,7 +125,10 @@ impl Bot {
         movement.elytra = elytra;
         let (Some(view), Some(registry)) = (world.view(), world.registry()) else { return };
         // Dead players don't move; simulating on would sink or fall away from the server's position.
+        // What a break queued meanwhile is dropped: sent all at once after the respawn it overran
+        // the input's list (BDS ends the connection at more than 100 block actions in one input).
         if !self.state.player.alive {
+            movement.pending_actions.clear();
             return;
         }
         let worn = crate::movement::equipment::worn(&self.state.inventory, &self.state.items);
@@ -135,7 +141,11 @@ impl Bot {
         if let Some(feet) = movement.position() {
             movement.set_solids(self.state.entities.solid_boxes(feet, SOLID_REACH));
         }
-        let pending = std::mem::take(&mut movement.pending_actions);
+        let mut pending = std::mem::take(&mut movement.pending_actions);
+        if pending.len() > MAX_BLOCK_ACTIONS {
+            tracing::warn!(queued = pending.len(), "block actions over the input's limit; the oldest dropped");
+            pending.drain(..pending.len() - MAX_BLOCK_ACTIONS);
+        }
         if let Some(mut input) = movement.tick(&PhysicsWorld { view, registry }) {
             if let Some(r) = &mut self.recorder {
                 r.input(&input);
