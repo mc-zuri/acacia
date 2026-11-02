@@ -99,6 +99,13 @@ pub async fn mine_for(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&
                 ctx.note_error(&e);
                 ctx.avoid_for(target, AVOID_TICKS);
                 failures += 1;
+                // Unreachable time after time: shut in where it stands (a cave pocket, water). Out by
+                // exploring (which tunnels where no walk goes), then on with the mining.
+                if matches!(e, SkillError::NoPath(_)) && failures % 3 == 0 && failures < 8 {
+                    ctx.say(&format!("mining: {failures} targets out of reach from {:?}; out to look elsewhere", ctx.feet()));
+                    explore(ctx).await?;
+                    continue;
+                }
                 if failures >= 8 {
                     return Err(e);
                 }

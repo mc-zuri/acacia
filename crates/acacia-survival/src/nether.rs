@@ -683,6 +683,12 @@ pub async fn ender_pearls(ctx: &mut Ctx, n: u32) -> SkillResult {
     if have >= n {
         return Ok(());
     }
+    // Endermen keep to the warped forests down here, and spawn wherever it is dark up there: hunted
+    // in the overworld.
+    if ctx.dimension() == NETHER {
+        ctx.say("pearls: back to the overworld, where endermen walk at night");
+        to_overworld(ctx).await?;
+    }
     skills::hunt(ctx, &["minecraft:enderman"], "ender_pearl", n - have).await
 }
 
