@@ -132,6 +132,16 @@ impl Run {
                 Err(SkillError::Interrupted(_)) => {}
                 Err(SkillError::Disconnected) => return Outcome::Disconnected,
                 Err(e) => {
+                    if let SkillError::Stuck(_) = e {
+                        // A fresh start: the watch on the spot begins again, and the spot is left by the
+                        // next try's plan.
+                        ctx.stuck = None;
+                        ctx.stuck_anchor = ([0; 3], 0, 0);
+                        ctx.progress.progressed(ctx.tick());
+                        let body = ctx.report_body();
+                        let tick = ctx.tick();
+                        ctx.log.report(tick, "stuck", &format!("{e}"), body);
+                    }
                     ctx.note_error(&e);
                     let n = failures.entry(m.id).or_insert(0);
                     *n += 1;

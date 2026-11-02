@@ -459,11 +459,18 @@ pub async fn dig_down(ctx: &mut Ctx, to_y: i32) -> SkillResult {
         ctx.alive()?;
         let feet = ctx.feet();
         ctx.doing = format!("dig down to y {to_y} (at {})", feet[1]);
-        let below = [feet[0], feet[1] - 1, feet[2]];
-        let under = [feet[0], feet[1] - 2, feet[2]];
         let liquid = |ctx: &Ctx, p: [i32; 3]| ctx.bot.block_state(p).is_some_and(|s| s.is_liquid());
+        // Stood on a block lower than a full one (soul sand, a slab, mud): the feet's own cell is the one
+        // stood on, and the next one down is under it.
+        let low_floor = solid(ctx, feet);
+        let below = if low_floor { feet } else { [feet[0], feet[1] - 1, feet[2]] };
+        let under = [below[0], below[1] - 1, below[2]];
+        // In a portal: the shaft starts beside it (the portal hides the frame from the eye).
+        if ctx.bot.block_name(feet).is_some_and(|b| short(b) == "portal") {
+            stuck = 2;
+        }
         // Snow or a plant in the player's own cell hides the block under it.
-        if !air(ctx, feet) && !solid(ctx, feet) && !liquid(ctx, feet) {
+        if !low_floor && stuck < 2 && !air(ctx, feet) && !solid(ctx, feet) && !liquid(ctx, feet) {
             let _ = crate::ctx::bounded(ctx.bot.break_block(feet)).await;
             ctx.wait(2).await?;
         }

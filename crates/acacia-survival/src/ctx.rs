@@ -15,6 +15,9 @@ use crate::knowledge::{is_hostile, short};
 use crate::memory::Memory;
 use crate::scan::Scanner;
 
+/// Ticks in place with nothing new before the work is given up as stuck.
+pub const STUCK_TICKS: u64 = 6000;
+
 /// Why a skill stopped.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SkillError {
@@ -28,12 +31,15 @@ pub enum SkillError {
     Disconnected,
     /// The work stopped for something more urgent (the night); it is taken up again after.
     Interrupted(&'static str),
+    /// Neither a new thing nor a dozen blocks of way for long: the work is given up, a failure of its
+    /// milestone, rather than left to spin.
+    Stuck(String),
 }
 
 impl SkillError {
     /// The work cannot go on here: the player died, is gone, or has something more urgent to do.
     pub fn fatal(&self) -> bool {
-        matches!(self, SkillError::Died | SkillError::Disconnected | SkillError::Interrupted(_))
+        matches!(self, SkillError::Died | SkillError::Disconnected | SkillError::Interrupted(_) | SkillError::Stuck(_))
     }
 
     pub fn code(&self) -> &'static str {
@@ -44,6 +50,7 @@ impl SkillError {
             SkillError::Failed(_) => "FAILED",
             SkillError::Disconnected => "DISCONNECTED",
             SkillError::Interrupted(_) => "INTERRUPTED",
+            SkillError::Stuck(_) => "STUCK",
         }
     }
 }
@@ -53,7 +60,7 @@ impl fmt::Display for SkillError {
         match self {
             SkillError::Died | SkillError::Disconnected => write!(f, "{}", self.code()),
             SkillError::Interrupted(why) => write!(f, "{}: {why}", self.code()),
-            SkillError::NotFound(m) | SkillError::NoPath(m) | SkillError::Failed(m) => write!(f, "{}: {m}", self.code()),
+            SkillError::NotFound(m) | SkillError::NoPath(m) | SkillError::Failed(m) | SkillError::Stuck(m) => write!(f, "{}: {m}", self.code()),
         }
     }
 }
@@ -137,6 +144,10 @@ pub struct Ctx {
     pub errors: Vec<(u64, String)>,
     /// Ticks spent on the current milestone's work, for the watchdog.
     pub progress: crate::watchdog::Watchdog,
+    /// Where the player was when it last got a dozen blocks from the spot before, and when.
+    pub stuck_anchor: ([i32; 3], i32, u64),
+    /// Set when the player is stuck; every step fails with it until the runner clears it.
+    pub stuck: Option<String>,
     /// The last housekeeping (wall time, tick, what it was doing), for the wall-clock watchdog.
     heartbeat: std::sync::Arc<std::sync::Mutex<(Instant, u64, String)>>,
     /// Commands that put the player back where its stage starts after a death (the dragon stage's
@@ -225,6 +236,8 @@ impl Ctx {
             drops_fetched: None,
             after_death: Vec::new(),
             heartbeat: wall_watchdog(&log_name),
+            stuck_anchor: ([0; 3], 0, 0),
+            stuck: None,
             last_status: 0,
             status_timing: Default::default(),
             status_ticks: 0,
@@ -303,6 +316,9 @@ impl Ctx {
         self.bot.wait_ticks(1).await?;
         self.housekeeping();
         self.alive()?;
+        if let Some(why) = &self.stuck {
+            return Err(SkillError::Stuck(why.clone()));
+        }
         if self.falling_fast() {
             self.clutch().await?;
         }
@@ -439,6 +455,27 @@ impl Ctx {
                 let body = self.report_body();
                 self.log.report(tick, kind, &format!("{diagnosis}; doing {}", self.doing), body);
             }
+            self.stuck_check(tick);
+        }
+    }
+
+    /// Fail fast: no new thing and no dozen blocks of way for [`STUCK_TICKS`] (a night in shelter apart).
+    fn stuck_check(&mut self, tick: u64) {
+        let (feet, dimension) = (self.feet(), self.dimension());
+        let (at, dim, since) = self.stuck_anchor;
+        if dim != dimension || crate::scan::dist2(at, feet) > 12 * 12 || since == 0 {
+            self.stuck_anchor = (feet, dimension, tick);
+            return;
+        }
+        if self.sheltering || self.stuck.is_some() || !self.bot.state().player.alive {
+            self.stuck_anchor.2 = tick;
+            return;
+        }
+        let idle = self.progress.idle(tick);
+        if tick - since >= STUCK_TICKS && idle >= STUCK_TICKS {
+            let why = format!("{} ticks in place at {} {} {} with nothing new; doing {}", tick - since, feet[0], feet[1], feet[2], self.doing);
+            self.say(&format!("stuck: {why}"));
+            self.stuck = Some(why);
         }
     }
 

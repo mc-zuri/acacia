@@ -57,6 +57,11 @@ impl Watchdog {
         None
     }
 
+    /// Ticks since the last progress.
+    pub fn idle(&self, tick: u64) -> u64 {
+        tick.saturating_sub(self.last_progress)
+    }
+
     /// A step's outcome; returns a report when it keeps failing.
     pub fn step(&mut self, step: &str, ok: bool) -> Option<(&'static str, String)> {
         if ok {
