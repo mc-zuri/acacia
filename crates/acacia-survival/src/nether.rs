@@ -745,9 +745,14 @@ pub async fn ender_pearls(ctx: &mut Ctx, n: u32) -> SkillResult {
             if have >= n {
                 return Ok(());
             }
+            let before = ctx.tick();
             match skills::hunt(ctx, &["minecraft:enderman"], "ender_pearl", n - have).await {
                 Err(e) if e.fatal() => return Err(e),
                 Err(_) | Ok(()) => {}
+            }
+            // A hunt over at once (nothing to go to) is no reason to spin: the night only passes with ticks.
+            if ctx.tick() < before + 20 {
+                ctx.wait(20).await?;
             }
         }
         let line = format!("pearls: {} of {n} after night {}", count(&ctx.bot, "ender_pearl"), night + 1);
