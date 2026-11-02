@@ -142,6 +142,12 @@ pub struct Ctx {
     /// Commands that put the player back where its stage starts after a death (the dragon stage's
     /// way back into the End).
     pub after_death: Vec<String>,
+    /// Aim corrections learnt per target (blocks added to the aim's height), from where its arrows went.
+    pub aim_bias: HashMap<u64, f32>,
+    /// Arrows loosed per target (crystals left alone after a few).
+    pub shots: HashMap<u64, u32>,
+    /// The crystal being taken, kept until it is gone or left.
+    pub crystal_target: Option<u64>,
     /// The dragon died in this run.
     pub dragon_killed: bool,
     /// The server's last death message for the player (`death.attack.zombie`).
@@ -159,6 +165,8 @@ pub struct Ctx {
 
 /// How often the status line is written.
 const STATUS_EVERY: u64 = 1200;
+/// Mobs that shoot are fought this near.
+const RANGED_RANGE: f32 = 14.0;
 /// Hostiles this near are fought.
 const FIGHT_RANGE: f32 = 4.0;
 
@@ -180,6 +188,9 @@ impl Ctx {
             sheltering: false,
             death_message: None,
             dragon_killed: false,
+            aim_bias: HashMap::new(),
+            shots: HashMap::new(),
+            crystal_target: None,
             after_death: Vec::new(),
             heartbeat: wall_watchdog(&log_name),
             last_status: 0,
@@ -205,6 +216,15 @@ impl Ctx {
         let p = &self.bot.state().player.position;
         // The player's position is its eyes.
         [p.x.floor() as i32, (p.y - 1.62).floor() as i32, p.z.floor() as i32]
+    }
+
+    /// Where the player's eyes are: the simulation's position (the tracked one follows the server, which
+    /// for a player walking by itself is only its last teleport or correction).
+    pub fn me(&self) -> acacia_client::proto::types::Vec3f {
+        match self.bot.movement().and_then(|m| m.position()) {
+            Some(p) => acacia_client::proto::types::Vec3f { x: p[0], y: p[1] + 1.62, z: p[2] },
+            None => self.bot.state().player.position.clone(),
+        }
     }
 
     pub fn dimension(&self) -> i32 {
@@ -432,13 +452,22 @@ impl Ctx {
 
     /// The nearest hostile close enough to fight.
     pub fn threat(&self) -> Option<u64> {
-        let me = &self.bot.state().player.position;
-        self.bot
+        let me = &self.me();
+        let near = self
+            .bot
             .state()
             .entities
             .nearest(me, |e| is_hostile(&e.kind) && e.distance_sq(me) < FIGHT_RANGE * FIGHT_RANGE * 2.0)
             .filter(|e| e.distance_sq(me) < (FIGHT_RANGE + 1.62).powi(2))
-            .map(|e| e.runtime_id)
+            .map(|e| e.runtime_id);
+        // Those that shoot are met before they wear the player down from afar.
+        near.or_else(|| {
+            self.bot
+                .state()
+                .entities
+                .nearest(me, |e| matches!(short(&e.kind), "skeleton" | "stray" | "bogged" | "pillager" | "blaze" | "wither_skeleton") && e.distance_sq(me) < RANGED_RANGE * RANGED_RANGE)
+                .map(|e| e.runtime_id)
+        })
     }
 
     /// Fights a mob until it is gone, or runs when hurt badly.
@@ -451,6 +480,33 @@ impl Ctx {
             self.alive()?;
             let Some(e) = self.entity(target) else { return Ok(()) };
             let pos = e.feet();
+            // In a shelter: hit what reaches in, never step out after it.
+            if self.sheltering {
+                if crate::ctx::bounded(self.bot.attack(target)).await.is_err() {
+                    return Ok(());
+                }
+                self.step().await?;
+                continue;
+            }
+            // A creeper is not met with a sword: shot from afar, else left behind.
+            if kind == "creeper" {
+                let me = self.me();
+                let far = e.distance_sq(&me) > 5.0 * 5.0;
+                if far && crate::planner::count(&self.bot, "bow") > 0 && crate::planner::count(&self.bot, "arrow") > 0 {
+                    crate::nether::shoot(self, target).await?;
+                    continue;
+                }
+                self.log.collapsed(tick, "creeper", "reflex creeper (back away)");
+                let mut nav = Navigator::new(Goal::Away([pos.x as i32, pos.y as i32, pos.z as i32], 10.0), walk_opts());
+                for _ in 0..80 {
+                    match nav.tick(&mut self.bot).await {
+                        Ok(NavStatus::Arrived) | Err(_) => break,
+                        Ok(_) => self.housekeeping(),
+                    }
+                }
+                self.bot.stop_pathing();
+                return Ok(());
+            }
             if self.bot.state().player.health < 6.0 {
                 self.log.collapsed(tick, "flee", "reflex hostiles (flee, hurt)");
                 let away = Goal::Away([pos.x as i32, pos.y as i32, pos.z as i32], 20.0);

@@ -110,11 +110,21 @@ async fn play(server: &mut Instance, options: &SessionOptions, name: &str, dir: 
     for command in options.stage.kit {
         bot.client().command(command);
         bot.wait_ticks(3).await.map_err(|e| e.to_string())?;
+        // A teleport into another dimension: the next commands (effects) wait until it has arrived.
+        if command.contains(" in the_end ") {
+            for _ in 0..600 {
+                if bot.state().player.dimension == 2 && bot.movement().is_some_and(|m| m.is_started()) {
+                    break;
+                }
+                bot.wait_ticks(1).await.map_err(|e| e.to_string())?;
+            }
+        }
     }
     bot.wait_ticks(20).await.map_err(|e| e.to_string())?;
     let memory = Memory { reached: options.stage.reached.iter().map(|s| s.to_string()).collect(), ..Memory::default() };
     let mut ctx = Ctx::new(bot, log, memory);
-    if options.stage.kit.iter().any(|c| c.contains("in the_end")) {
+    // The late stages play their own step: a death gives the kit again (into the End for the dragon).
+    if matches!(options.stage.id, "nether" | "eyes" | "dragon") {
         ctx.after_death = options.stage.kit.iter().map(|c| c.to_string()).collect();
     }
     ctx.scan.poll(&ctx.bot);

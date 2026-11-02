@@ -282,7 +282,7 @@ pub async fn farm(ctx: &mut Ctx, spot: [i32; 3], mobs: &[&str], item: &str, n: u
     let mut visited: Vec<[i32; 3]> = vec![spot];
     while count(&ctx.bot, &item) < start + n {
         ctx.alive()?;
-        let me = ctx.bot.state().player.position.clone();
+        let me = ctx.me();
         let target = ctx.bot.state().entities.nearest(&me, |e| mobs.contains(&e.kind.as_str()) && e.distance_sq(&me) < 32.0 * 32.0).map(|e| (e.runtime_id, e.feet()));
         match target {
             Some((target, at)) => {
@@ -302,8 +302,19 @@ pub async fn farm(ctx: &mut Ctx, spot: [i32; 3], mobs: &[&str], item: &str, n: u
                 if idle > 240 {
                     return Err(SkillError::NotFound(format!("no {} came for {} ticks", short(mobs[0]), idle * 20)));
                 }
-                // A spawner of theirs, once one is in the index, else on round the fortress's bricks.
-                let spawner = ctx.scan.nearest(ctx.feet(), 128, |b| short(b) == "mob_spawner", |p| ctx.avoided(p)).first().map(|(p, _)| *p);
+                if idle % 60 == 0 {
+                    // What is about, for the log: the spawner may not be theirs, or nothing spawns here.
+                    let me = ctx.me();
+                    let mut kinds: Vec<String> = ctx.bot.state().entities.iter().filter(|e| e.distance_sq(&me) < 48.0 * 48.0).map(|e| short(&e.kind).to_owned()).collect();
+                    kinds.sort();
+                    kinds.dedup();
+                    let line = format!("no {} for {} ticks; about: {}", short(mobs[0]), idle * 20, if kinds.is_empty() { "nothing".to_owned() } else { kinds.join(", ") });
+                    ctx.say(&line);
+                }
+                // A spawner of theirs, once one is in the index (waited at for a while, then left for
+                // the fortress's halls, where they spawn too), else on round the fortress's bricks.
+                let at_spawner = (idle / 60) % 2 == 0;
+                let spawner = ctx.scan.nearest(ctx.feet(), 128, |b| short(b) == "mob_spawner", |p| ctx.avoided(p)).first().map(|(p, _)| *p).filter(|_| at_spawner);
                 let goal = match spawner {
                     Some(s) => s,
                     None if idle % 15 == 1 => {
@@ -318,11 +329,18 @@ pub async fn farm(ctx: &mut Ctx, spot: [i32; 3], mobs: &[&str], item: &str, n: u
                     }
                     None => ctx.feet(),
                 };
-                if crate::scan::dist2(ctx.feet(), goal) > 36 {
+                let off_level = spawner.is_some_and(|sp| (ctx.feet()[1] - sp[1]).abs() > 2);
+                if crate::scan::dist2(ctx.feet(), goal) > 36 || off_level {
                     ctx.doing = format!("{} at {} {} {}", if spawner.is_some() { "to the spawner" } else { "round the fortress" }, goal[0], goal[1], goal[2]);
                     let mut opts = crate::ctx::walk_opts();
                     opts.give_up_ticks = Some(300);
-                    match ctx.walk_with(Goal::Near(goal, 4.0), opts).await {
+                    // A spawner's mobs come in its own room: a cell beside it at its height, not
+                    // the roof over it.
+                    let walk_goal = match spawner {
+                        Some(sp) => room_cell(ctx, sp).map_or(Goal::Near(sp, 3.0), Goal::Block),
+                        None => Goal::Near(goal, 4.0),
+                    };
+                    match ctx.walk_with(walk_goal, opts).await {
                         Err(e) if e.fatal() => return Err(e),
                         Err(_) => ctx.avoid_for(goal, 6000),
                         Ok(()) => {}
@@ -369,6 +387,27 @@ pub fn ballistic(d: f32, dh: f32) -> Option<(f32, u32)> {
     best.filter(|(_, miss, _)| *miss < 1.0).map(|(p, _, t)| (p, t))
 }
 
+/// A cell to stand in by a spawner, in its room: air for the body, solid under, within two blocks of
+/// its height, nearest first.
+fn room_cell(ctx: &Ctx, spawner: [i32; 3]) -> Option<[i32; 3]> {
+    let mut best: Option<([i32; 3], i32)> = None;
+    for dx in -4..=4 {
+        for dz in -4..=4 {
+            for dy in -2..=1 {
+                let c = [spawner[0] + dx, spawner[1] + dy, spawner[2] + dz];
+                if (dx, dz) == (0, 0) || !air(ctx, c) || !air(ctx, [c[0], c[1] + 1, c[2]]) || !solid(ctx, [c[0], c[1] - 1, c[2]]) {
+                    continue;
+                }
+                let d = crate::scan::dist2(c, spawner);
+                if best.is_none_or(|(_, b)| d < b) {
+                    best = Some((c, d));
+                }
+            }
+        }
+    }
+    best.map(|(c, _)| c)
+}
+
 /// One arrow at a mob: drawn, aimed where it will be when the arrow gets there, loosed.
 pub async fn shoot(ctx: &mut Ctx, target: u64) -> SkillResult {
     hold(ctx, "bow").await?;
@@ -379,13 +418,14 @@ pub async fn shoot(ctx: &mut Ctx, target: u64) -> SkillResult {
         // Its middle: crystals and the dragon stand on their position.
         let middle = if short(&e.kind) == "ender_dragon" { 1.5 } else { 1.0 };
         let eye = ctx.bot.eye_position();
-        let mut aim = [p.x, p.y + middle, p.z];
+        let bias = ctx.aim_bias.get(&target).copied().unwrap_or(0.0);
+        let mut aim = [p.x, p.y + middle + bias, p.z];
         let mut aimed = None;
         for _ in 0..3 {
             let (dx, dz) = (aim[0] - eye[0], aim[2] - eye[2]);
             let Some((pitch, t)) = ballistic(dx.hypot(dz), aim[1] - eye[1]) else { break };
             aimed = Some(pitch);
-            aim = [p.x + v.x * t as f32, p.y + middle + v.y * t as f32, p.z + v.z * t as f32];
+            aim = [p.x + v.x * t as f32, p.y + middle + bias + v.y * t as f32, p.z + v.z * t as f32];
         }
         // A point along the solved direction: towards the lead, at the solved pitch.
         let (dx, dz) = (aim[0] - eye[0], aim[2] - eye[2]);
@@ -400,11 +440,47 @@ pub async fn shoot(ctx: &mut Ctx, target: u64) -> SkillResult {
         }
         ctx.step().await?;
     }
+    let eye = ctx.bot.eye_position();
+    let before: Vec<u64> = ctx.bot.state().entities.iter().filter(|e| short(&e.kind) == "arrow").map(|e| e.runtime_id).collect();
     ctx.bot.release_item();
     let tick = ctx.tick();
     let kind = ctx.entity(target).map_or("gone".to_owned(), |e| short(&e.kind).to_owned());
     ctx.log.collapsed(tick, "shot", &format!("shot at {kind} ({} arrows left)", count(&ctx.bot, "arrow")));
-    ctx.wait(5).await
+    // Watch the arrow: how high it passes at the target's distance teaches the next aim.
+    let mut arrow: Option<u64> = None;
+    let mut miss: Option<f32> = None;
+    let mut path: Vec<(f32, f32, f32)> = Vec::new();
+    for _ in 0..60 {
+        ctx.step().await?;
+        let Some(t) = ctx.entity(target).map(|e| e.position.clone()) else { return Ok(()) };
+        let d_target = (t.x - eye[0]).hypot(t.z - eye[2]);
+        if arrow.is_none() {
+            arrow = ctx.bot.state().entities.iter().filter(|e| short(&e.kind) == "arrow" && !before.contains(&e.runtime_id)).min_by(|a, b| {
+                let da = (a.position.x - eye[0]).hypot(a.position.z - eye[2]);
+                let db = (b.position.x - eye[0]).hypot(b.position.z - eye[2]);
+                da.total_cmp(&db)
+            }).map(|e| e.runtime_id);
+        }
+        let Some(a) = arrow.and_then(|id| ctx.bot.state().entities.get(id)).map(|e| e.position.clone()) else { continue };
+        path.push((a.x, a.y, a.z));
+        if path.len() == 6 && ctx.shots.values().sum::<u32>() < 4 {
+            // The arrow's speed and fall a tick, for the aim's model.
+            let steps: Vec<String> = path.windows(2).map(|w| format!("{:.2}/{:.3}", ((w[1].0 - w[0].0).powi(2) + (w[1].2 - w[0].2).powi(2)).sqrt(), w[1].1 - w[0].1)).collect();
+            let line = format!("arrow flight (flat/rise a tick): {}", steps.join(" "));
+            ctx.say(&line);
+        }
+        let d_arrow = (a.x - eye[0]).hypot(a.z - eye[2]);
+        if d_arrow >= d_target - 1.0 {
+            miss = Some(a.y - (t.y + 1.0));
+            break;
+        }
+    }
+    if let Some(m) = miss.filter(|m| m.abs() < 30.0) {
+        let bias = ctx.aim_bias.entry(target).or_insert(0.0);
+        *bias = (*bias - m * 0.5).clamp(-4.0, 4.0);
+        tracing::debug!(miss = m, bias = *bias, "arrow passed the target");
+    }
+    Ok(())
 }
 
 /// Blaze rods: a fortress, its blaze spawner, blazes fought there.

@@ -46,6 +46,7 @@ impl Run {
         let start_tick = ctx.tick();
         let mut failures: std::collections::HashMap<&str, u32> = Default::default();
         let mut deaths_in_a_row = 0;
+        let mut marks_at_death = 0;
         let mut working_on = "";
         let (mut last_tick, mut still) = (u64::MAX, 0u32);
         loop {
@@ -68,6 +69,11 @@ impl Run {
             }
             if ctx.alive().is_err() {
                 self.deaths += 1;
+                // Deaths only count as in a row while nothing gets done between them.
+                if ctx.progress.marks > marks_at_death + 1 {
+                    deaths_in_a_row = 0;
+                }
+                marks_at_death = ctx.progress.marks;
                 deaths_in_a_row += 1;
                 if !recover(ctx).await {
                     return Outcome::Disconnected;
@@ -155,7 +161,7 @@ async fn recover(ctx: &mut Ctx) -> bool {
     let tick = ctx.tick();
     let (at, dimension) = (ctx.last_alive.0, ctx.last_alive.1);
     let near: Vec<String> = {
-        let me = &ctx.bot.state().player.position;
+        let me = &ctx.me();
         ctx.bot.state().entities.iter().filter(|e| is_hostile(&e.kind) && e.distance_sq(me) < 16.0 * 16.0).map(|e| short(&e.kind).to_owned()).collect()
     };
     let lava = ctx.bot.block_name(at).is_some_and(|b| b.contains("lava"));
@@ -191,7 +197,17 @@ async fn recover(ctx: &mut Ctx) -> bool {
         ctx.say(&format!("died at {} {} {} ({}): {cause}", at[0], at[1], at[2], dimension_name(dimension)));
         for command in ctx.after_death.clone() {
             ctx.bot.client().command(&command);
-            let _ = ctx.wait(3).await;
+            let _ = ctx.bot.wait_ticks(3).await;
+            if command.contains(" in the_end ") {
+                for _ in 0..600 {
+                    if ctx.dimension() == 2 && ctx.bot.movement().is_some_and(|m| m.is_started()) {
+                        break;
+                    }
+                    if ctx.bot.wait_ticks(1).await.is_err() {
+                        return false;
+                    }
+                }
+            }
         }
         let _ = ctx.wait(40).await;
         ctx.say("stage kit given again after the death");

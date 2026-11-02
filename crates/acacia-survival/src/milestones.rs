@@ -143,7 +143,7 @@ async fn food(ctx: &mut Ctx) -> SkillResult {
         if rounds > 6 {
             return Err(SkillError::NotFound(format!("only {} food points after {} hunts", food_in_bag(ctx), rounds - 1)));
         }
-        let me = ctx.bot.state().player.position.clone();
+        let me = ctx.me();
         let animal = ctx.bot.state().entities.nearest(&me, |e| knowledge::FOOD_ANIMALS.contains(&e.kind.as_str())).map(|e| e.kind.clone());
         let meat = match animal.as_deref().map(short) {
             Some("pig") => "porkchop",

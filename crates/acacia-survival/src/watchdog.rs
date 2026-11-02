@@ -18,11 +18,14 @@ pub struct Watchdog {
     /// Failures in a row per step.
     fails: HashMap<String, u32>,
     started: bool,
+    /// Times progress was made, so a death can tell whether the run got anywhere since the last.
+    pub marks: u64,
 }
 
 impl Watchdog {
     /// Something counts as progress (a milestone, a deliberate wait's end).
     pub fn progressed(&mut self, tick: u64) {
+        self.marks += 1;
         self.last_progress = tick;
         self.threshold = STALL_TICKS;
     }

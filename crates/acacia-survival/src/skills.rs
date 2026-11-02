@@ -224,6 +224,147 @@ pub async fn travel(ctx: &mut Ctx, x: i32, z: i32) -> SkillResult {
     }
 }
 
+/// A ring of blocks round the feet on top of a pillar (one high, under the line of a shot), so a
+/// knock does not push the player off.
+pub async fn guard_ring(ctx: &mut Ctx) -> SkillResult {
+    if building_block(ctx).is_none() {
+        return Ok(());
+    }
+    let feet = ctx.feet();
+    for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+        // The ring's lower cell beside the pillar top, then the cell over it beside the feet.
+        for dy in [-1, 0] {
+            let cell = [feet[0] + dx, feet[1] + dy, feet[2] + dz];
+            if !solid(ctx, cell) {
+                let _ = fill(ctx, cell).await;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Builds a pillar under itself up to a height: a jump, and at its top a block where the feet were.
+pub async fn pillar_up(ctx: &mut Ctx, to_y: i32) -> SkillResult {
+    // By hand, straight up here (a pathfinder asked for the height climbs whatever is about).
+    let mut fails = 0;
+    while ctx.feet()[1] < to_y {
+        ctx.alive()?;
+        let block = building_block(ctx).ok_or_else(|| SkillError::NotFound("no blocks to pillar with".into()))?;
+        hold(ctx, &block).await?;
+        let base = ctx.feet();
+        ctx.doing = format!("pillar up to y {to_y} (at {})", base[1]);
+        // Head room first.
+        for dy in [2, 3] {
+            let above = [base[0], base[1] + dy, base[2]];
+            if solid(ctx, above) {
+                let _ = dig(ctx, above).await;
+            }
+        }
+        // The simulation's own height (the tracked position follows the server, a tick or more late).
+        let height = |ctx: &Ctx| ctx.bot.movement().and_then(|m| m.position()).map_or(ctx.bot.state().player.position.y - 1.62, |p| p[1]);
+        let start_y = height(ctx);
+        let mut placed = false;
+        for _ in 0..12 {
+            if let Some(c) = ctx.bot.controls() {
+                c.jump = true;
+                c.forward = 0.0;
+                c.pitch = 89.0;
+            }
+            ctx.bot.wait_ticks(1).await?;
+            ctx.housekeeping();
+            ctx.alive()?;
+            if height(ctx) - start_y > 1.02 && !placed {
+                let below = [base[0], base[1] - 1, base[2]];
+                match crate::ctx::bounded(ctx.bot.place_block(below, acacia_bot::interact::Face::Up)).await {
+                    Ok(()) => placed = true,
+                    Err(e) => {
+                        let tick = ctx.tick();
+                        ctx.log.collapsed(tick, "pillar place", &format!("pillar block refused at {below:?}: {e}"));
+                        placed = true;
+                    }
+                }
+            }
+        }
+        if let Some(c) = ctx.bot.controls() {
+            c.jump = false;
+            c.pitch = 0.0;
+        }
+        ctx.wait(4).await?;
+        if ctx.feet()[1] <= base[1] {
+            fails += 1;
+            if fails > 14 {
+                return Err(SkillError::Failed(format!("the pillar would not rise at {base:?}")));
+            }
+        } else {
+            fails = 0;
+        }
+    }
+    Ok(())
+}
+
+/// Digs straight down to a height: the block under the feet broken, a fall, again; a liquid under
+/// it moves the shaft over one block.
+pub async fn dig_down(ctx: &mut Ctx, to_y: i32) -> SkillResult {
+    let mut shifts = 0;
+    let mut stuck = 0;
+    while ctx.feet()[1] > to_y {
+        ctx.alive()?;
+        let feet = ctx.feet();
+        ctx.doing = format!("dig down to y {to_y} (at {})", feet[1]);
+        let below = [feet[0], feet[1] - 1, feet[2]];
+        let under = [feet[0], feet[1] - 2, feet[2]];
+        let liquid = |ctx: &Ctx, p: [i32; 3]| ctx.bot.block_state(p).is_some_and(|s| s.is_liquid());
+        // Snow or a plant in the player's own cell hides the block under it.
+        if !air(ctx, feet) && !solid(ctx, feet) && !liquid(ctx, feet) {
+            let _ = crate::ctx::bounded(ctx.bot.break_block(feet)).await;
+            ctx.wait(2).await?;
+        }
+        let refused = stuck >= 2;
+        if refused || liquid(ctx, below) || liquid(ctx, under) || ctx.bot.block_name(below).is_some_and(|b| short(b) == "bedrock") {
+            stuck = 0;
+            shifts += 1;
+            if shifts > 16 {
+                return Err(SkillError::NoPath(format!("liquid or bedrock under the shaft at {feet:?}")));
+            }
+            let (dx, dz) = [(1, 0), (0, 1), (-1, 0), (0, -1)][shifts % 4];
+            let side = [feet[0] + dx, feet[1], feet[2] + dz];
+            for cell in [side, [side[0], side[1] + 1, side[2]]] {
+                if solid(ctx, cell) {
+                    let _ = dig(ctx, cell).await;
+                }
+            }
+            let mut opts = crate::ctx::walk_opts();
+            opts.give_up_ticks = Some(60);
+            let _ = ctx.walk_with(Goal::Block(side), opts).await;
+            continue;
+        }
+        if solid(ctx, below) {
+            match dig(ctx, below).await {
+                Err(e) if e.fatal() => return Err(e),
+                Err(e) => ctx.note_error(&e),
+                Ok(()) => {}
+            }
+        }
+        ctx.wait(6).await?;
+        if ctx.feet()[1] >= feet[1] {
+            // The block under would not go: a short way down by the pathfinder (trees, odd blocks).
+            let mut opts = crate::ctx::walk_opts();
+            opts.give_up_ticks = Some(200);
+            match ctx.walk_with(Goal::Y((feet[1] - 4).max(to_y)), opts).await {
+                Err(e) if e.fatal() => return Err(e),
+                Err(e) => ctx.note_error(&e),
+                Ok(()) => {}
+            }
+        }
+        if ctx.feet()[1] >= feet[1] {
+            stuck += 1;
+        } else {
+            stuck = 0;
+        }
+    }
+    Ok(())
+}
+
 /// Walks a stretch in a direction it has not tried lately.
 pub async fn explore(ctx: &mut Ctx) -> SkillResult {
     let feet = ctx.feet();
@@ -422,7 +563,7 @@ async fn sleep_night(ctx: &mut Ctx, bed: &str) -> SkillResult {
 
 async fn shelter_night(ctx: &mut Ctx) -> SkillResult {
     // Away from the mobs about first (a respawn at night comes back to them).
-    let me = ctx.bot.state().player.position.clone();
+    let me = ctx.me();
     let near = ctx.bot.state().entities.nearest(&me, |e| knowledge::is_hostile(&e.kind) && e.distance_sq(&me) < 12.0 * 12.0).map(|e| e.feet());
     if let Some(m) = near {
         let mut opts = crate::ctx::walk_opts();
@@ -556,7 +697,7 @@ pub async fn hunt(ctx: &mut Ctx, mobs: &[&str], item: &str, n: u32) -> SkillResu
     let mut kills = 0;
     while count(&ctx.bot, &item) < start + n {
         ctx.alive()?;
-        let me = ctx.bot.state().player.position.clone();
+        let me = ctx.me();
         let target = ctx.bot.state().entities.nearest(&me, |e| mobs.contains(&e.kind.as_str()) && e.distance_sq(&me) < 80.0 * 80.0).map(|e| (e.runtime_id, e.feet()));
         let Some((target, at)) = target else {
             explored += 1;
@@ -591,10 +732,13 @@ pub async fn hunt(ctx: &mut Ctx, mobs: &[&str], item: &str, n: u32) -> SkillResu
 
 /// Eats the best food in the bag now (the bow or a fight may keep the automatic eating off).
 pub async fn eat(ctx: &mut Ctx) -> SkillResult {
-    if ctx.bot.state().player.hunger >= 20.0 {
+    if ctx.bot.state().player.hunger >= 20.0 && !(ctx.bot.state().player.health < 10.0 && count(&ctx.bot, "golden_apple") > 0) {
         return Ok(());
     }
     let best = planner::owned_all(&ctx.bot).into_iter().filter(|(n, _)| knowledge::food_points(n) > 0 && knowledge::cooked_of(n).is_none()).max_by_key(|(n, _)| knowledge::food_points(n));
+    // Badly hurt: a golden apple first (its absorption and regeneration).
+    let urgent = ctx.bot.state().player.health < 10.0 && count(&ctx.bot, "golden_apple") > 0;
+    let best = if urgent { Some(("minecraft:golden_apple".to_owned(), 1)) } else { best };
     let Some((food, _)) = best else { return Ok(()) };
     hold(ctx, &food).await?;
     let _ = crate::ctx::bounded(ctx.bot.consume()).await;
