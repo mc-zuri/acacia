@@ -309,14 +309,16 @@ pub async fn hide_and_heal(ctx: &mut Ctx, until: f32) -> SkillResult {
     }
     .await;
     ctx.sheltering = false;
-    result?;
-    // Out again: the walls taken down (an arrow shot from inside meets them; a blow cannot reach out).
-    for cell in placed {
-        if solid(ctx, cell) {
-            let _ = dig(ctx, cell).await;
+    // Out again however the healing ended: the walls taken down (an arrow shot from inside meets them; a
+    // blow cannot reach out). Only a death or a lost connection leaves them.
+    if result.as_ref().err().is_none_or(|e| !e.fatal()) {
+        for cell in placed {
+            if solid(ctx, cell) {
+                let _ = dig(ctx, cell).await;
+            }
         }
     }
-    Ok(())
+    result
 }
 
 /// Digs a hole three deep under itself, seals it over the head and heals in it (eating) until its
