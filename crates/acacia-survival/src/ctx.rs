@@ -597,6 +597,18 @@ impl Ctx {
                 self.step().await?;
                 continue;
             }
+            // Those that hit hard up close or shoot back (wither skeletons, skeletons, blazes) are shot
+            // while they are still off; the sword once they are near.
+            let shooter = matches!(kind.as_str(), "wither_skeleton" | "skeleton" | "stray" | "bogged" | "blaze");
+            if shooter
+                && e.distance_sq(&self.me()) > 4.5 * 4.5
+                && crate::planner::count(&self.bot, "bow") > 0
+                && crate::planner::count(&self.bot, "arrow") > 0
+            {
+                Box::pin(crate::nether::shoot(self, target)).await?;
+                crate::skills::equip_best(self, "sword").await;
+                continue;
+            }
             // A creeper is not met with a sword: shot from afar, else left behind.
             if kind == "creeper" {
                 let me = self.me();
