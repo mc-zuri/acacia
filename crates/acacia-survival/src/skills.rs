@@ -26,6 +26,59 @@ pub fn solid(ctx: &Ctx, p: [i32; 3]) -> bool {
     ctx.bot.block_state(p).is_some_and(|s| !s.is_air() && !s.is_liquid() && !s.boxes.is_empty())
 }
 
+/// A bed set down beside the feet. It takes two cells in a row, the foot where it is clicked (on the top
+/// of the block under it) and the head beyond it the way the player faces, both with ground under them; so
+/// a line of two is looked for (cleared of what is in it if none is free), the player facing along it.
+async fn place_bed(ctx: &mut Ctx, bed: &str) -> SkillResult<[i32; 3]> {
+    let f = ctx.feet();
+    let open = |ctx: &Ctx, p: [i32; 3]| air(ctx, p) || replaceable(ctx, p);
+    let dirs = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+    let line = |d: (i32, i32)| ([f[0] + d.0, f[1], f[2] + d.1], [f[0] + 2 * d.0, f[1], f[2] + 2 * d.1]);
+    let floor = |ctx: &Ctx, p: [i32; 3]| solid(ctx, [p[0], p[1] - 1, p[2]]);
+    let mut pick = dirs.iter().copied().find(|d| {
+        let (foot, head) = line(*d);
+        open(ctx, foot) && open(ctx, head) && floor(ctx, foot) && floor(ctx, head)
+    });
+    if pick.is_none() {
+        // None free: the one with ground under both cleared out (not into lava or water, not bedrock).
+        pick = dirs.iter().copied().find(|d| {
+            let (foot, head) = line(*d);
+            floor(ctx, foot)
+                && floor(ctx, head)
+                && [foot, head].iter().all(|c| ctx.bot.block_name(*c).is_some_and(|b| !b.contains("lava") && !b.contains("water") && short(b) != "bedrock"))
+        });
+        if let Some(d) = pick {
+            let (foot, head) = line(d);
+            for c in [foot, head] {
+                if !open(ctx, c) {
+                    let _ = dig(ctx, c).await;
+                }
+            }
+        }
+    }
+    let Some(d) = pick else { return place_near(ctx, bed).await };
+    let (foot, head) = line(d);
+    for c in [foot, head] {
+        if replaceable(ctx, c) {
+            let _ = dig(ctx, c).await;
+        }
+    }
+    hold(ctx, bed).await?;
+    // Facing along the line (the bed's head goes the way the player looks).
+    let eye = ctx.bot.eye_position();
+    let _ = crate::ctx::bounded(ctx.bot.look_at([head[0] as f32 + 0.5, eye[1] - 1.0, head[2] as f32 + 0.5])).await;
+    let below = [foot[0], foot[1] - 1, foot[2]];
+    crate::ctx::bounded(ctx.bot.place_block(below, Face::Up)).await.map_err(|e| SkillError::Failed(format!("bed at {foot:?}: {e}")))?;
+    ctx.wait(2).await?;
+    if ctx.bot.block_name(foot).is_some_and(|b| b.contains("bed")) {
+        Ok(foot)
+    } else if ctx.bot.block_name(head).is_some_and(|b| b.contains("bed")) {
+        Ok(head)
+    } else {
+        Err(SkillError::Failed(format!("no bed at {foot:?} after placing it")))
+    }
+}
+
 /// What a placed block takes the place of: plants and thin layers.
 pub fn replaceable(ctx: &Ctx, p: [i32; 3]) -> bool {
     ctx.bot.block_name(p).is_some_and(|b| {
@@ -845,7 +898,7 @@ async fn sleep_night(ctx: &mut Ctx, bed: &str) -> SkillResult {
             let _ = dig(ctx, cell).await;
         }
     }
-    let at = place_near(ctx, bed).await?;
+    let at = place_bed(ctx, bed).await?;
     ctx.doing = "sleep".into();
     // Come at dusk: the bed takes a sleeper from 12542 of the day.
     for _ in 0..60 {
