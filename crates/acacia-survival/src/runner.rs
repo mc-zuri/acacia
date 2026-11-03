@@ -185,6 +185,19 @@ impl Run {
             if ctx.memory.reached(&self.until) {
                 return Outcome::Reached;
             }
+            // The bed is had whenever it can be (sheep in sight), not only in its turn: the nights before it
+            // are the deadliest.
+            if optional.is_none()
+                && let Some(bed) = crate::milestones::milestone("bed")
+            {
+                for p in bed.phases {
+                    let key = p.key(bed);
+                    if p.optional && !ctx.memory.reached(&key) && !(p.done)(ctx) && (p.available)(ctx) && deferred.get(key.as_str()).is_none_or(|t| ctx.tick() >= *t) {
+                        optional = Some((bed, p));
+                        break;
+                    }
+                }
+            }
             // The field ripe (or the animals near ready to breed) and the player at home by day: tended.
             if crate::farm::has_field(ctx) && crate::base::near_home(ctx, 64) && !ctx.is_night() && ctx.alive().is_ok() {
                 if ctx.tick() >= harvest_at && !crate::farm::ripe(ctx).is_empty() {

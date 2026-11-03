@@ -237,9 +237,16 @@ async fn wood_end(ctx: &mut Ctx) -> SkillResult {
     if ctx.memory.base.as_ref().is_some_and(|b| b.table.is_none()) {
         base::place_station(ctx, "minecraft:crafting_table").await?;
     }
-    // Two stacks in the chest, a few kept in the bag.
-    stock_up(ctx, "#logs", 2 * STACK + 16).await?;
-    crate::storage::deposit(ctx).await
+    // Two stacks in the chest, put away as they come (a death loses only what is carried).
+    while crate::storage::stored(ctx, "#logs") < 2 * STACK {
+        let target = (stock_count(ctx, "#logs") + 32).min(2 * STACK + 16);
+        stock_up(ctx, "#logs", target).await?;
+        crate::storage::deposit(ctx).await?;
+        if crate::storage::stored(ctx, "#logs") < 2 * STACK && stock_count(ctx, "#logs") >= 2 * STACK + 16 {
+            return Err(SkillError::Failed("the logs would not go into the chest".into()));
+        }
+    }
+    Ok(())
 }
 
 fn stone_mid_done(ctx: &Ctx) -> bool {
@@ -252,8 +259,14 @@ async fn stone_mid(ctx: &mut Ctx) -> SkillResult {
     base::place_chests(ctx, Room::Storage).await?;
     spares(ctx, "pickaxe", STONE, 3).await?;
     for what in ["#stone_tool_materials", "#logs"] {
-        stock_up(ctx, what, 2 * STACK + 64).await?;
-        crate::storage::deposit(ctx).await?;
+        while crate::storage::stored(ctx, what) < 2 * STACK {
+            let target = (stock_count(ctx, what) + 64).min(2 * STACK + 64);
+            stock_up(ctx, what, target).await?;
+            crate::storage::deposit(ctx).await?;
+            if crate::storage::stored(ctx, what) < 2 * STACK && stock_count(ctx, what) >= 2 * STACK + 64 {
+                return Err(SkillError::Failed(format!("{} would not go into the chests", what.trim_start_matches('#'))));
+            }
+        }
     }
     Ok(())
 }

@@ -335,7 +335,7 @@ impl Ctx {
         // At dusk with a bed, wherever it is: to bed as soon as the bed may be slept in, before the night's
         // mobs come (one near and the bed is "not safe").
         let dusk = (12_000..12_800).contains(&self.time_of_day());
-        let home_bed = crate::base::home_bed(self).is_some() && crate::base::near_home(self, crate::skills::HOME_NIGHTS);
+        let home_bed = crate::base::built(self, crate::base::Room::Living) && crate::base::near_home(self, crate::skills::HOME_NIGHTS);
         if !self.sheltering && self.dimension() == 0 && dusk && (home_bed || crate::skills::bed_item(self).is_some_and(|b| crate::skills::owns(self, &b))) {
             return Err(SkillError::Interrupted("night"));
         }

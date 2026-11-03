@@ -968,8 +968,8 @@ pub fn bed_item(ctx: &Ctx) -> Option<String> {
 pub async fn shelter(ctx: &mut Ctx) -> SkillResult {
     ctx.sheltering = true;
     // Home near: the night in its bed (or, the bed not to be slept in, inside the house).
-    if let Some(bed) = crate::base::home_bed(ctx).filter(|_| crate::base::near_home(ctx, HOME_NIGHTS)) {
-        let result = night_at_home(ctx, bed).await;
+    if crate::base::built(ctx, crate::base::Room::Living) && crate::base::near_home(ctx, HOME_NIGHTS) {
+        let result = night_at_home(ctx, crate::base::home_bed(ctx)).await;
         ctx.sheltering = false;
         match result {
             Err(e) if e.fatal() => return Err(e),
@@ -998,11 +998,14 @@ pub const HOME_NIGHTS: i32 = 96;
 
 /// The night at home: in through the door, into the bed when it takes a sleeper, until the morning; the
 /// bed not to be slept in (mobs near), the night waited out inside.
-async fn night_at_home(ctx: &mut Ctx, bed: [i32; 3]) -> SkillResult {
+async fn night_at_home(ctx: &mut Ctx, bed: Option<[i32; 3]>) -> SkillResult {
     ctx.doing = "home for the night".into();
+    let origin = crate::base::origin(ctx).ok_or_else(|| SkillError::NotFound("no home".into()))?;
+    // By the bed, or (none yet) in the middle of the living room.
+    let stand = bed.map_or([origin[0] + 3, origin[1], origin[2] + 4], |b| [b[0], b[1], b[2] - 1]);
     let mut opts = crate::ctx::walk_opts();
     opts.give_up_ticks = Some(1200);
-    ctx.walk_with(Goal::Near([bed[0], bed[1], bed[2] - 1], 1.0), opts).await?;
+    ctx.walk_with(Goal::Near(stand, 1.0), opts).await?;
     for _ in 0..120 {
         if (12_560..23_400).contains(&ctx.time_of_day()) {
             break;
@@ -1012,10 +1015,13 @@ async fn night_at_home(ctx: &mut Ctx, bed: [i32; 3]) -> SkillResult {
         }
         ctx.wait(20).await?;
     }
-    let slept = crate::ctx::bounded(ctx.bot.sleep(bed)).await;
+    let slept = match bed {
+        Some(bed) => crate::ctx::bounded(ctx.bot.sleep(bed)).await.map_err(|e| e.to_string()),
+        None => Err("no bed yet".to_owned()),
+    };
     match &slept {
-        Ok(()) => ctx.say(&format!("night: asleep at home ({} {} {})", bed[0], bed[1], bed[2])),
-        Err(e) => ctx.say(&format!("night: at home, not asleep ({e})")),
+        Ok(()) => ctx.say("night: asleep at home"),
+        Err(e) => ctx.say(&format!("night: in the house, not asleep ({e})")),
     }
     let mut waited = 0;
     while ctx.time_of_day() >= 12_000 && waited < 12_000 {
@@ -1025,7 +1031,7 @@ async fn night_at_home(ctx: &mut Ctx, bed: [i32; 3]) -> SkillResult {
             }
             // Back in, if a fight took the player out.
             if !crate::base::inside(ctx) {
-                let _ = ctx.walk_with(Goal::Near([bed[0], bed[1], bed[2] - 1], 1.0), crate::ctx::walk_opts()).await;
+                let _ = ctx.walk_with(Goal::Near(stand, 1.0), crate::ctx::walk_opts()).await;
             }
         }
         ctx.wait(20).await?;

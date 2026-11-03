@@ -72,9 +72,19 @@ pub fn has_field(ctx: &Ctx) -> bool {
     ctx.memory.base.as_ref().is_some_and(|b| b.farm.is_some())
 }
 
-/// Water to make the field with: a bucket of it, or one to fill.
+/// Water to make the field with: a bucket of it, or a bucket and water a short walk off (a search for
+/// water across the hills took a day for a field that can wait).
 pub fn can_water(ctx: &Ctx) -> bool {
-    count(&ctx.bot, "minecraft:water_bucket") > 0 || count(&ctx.bot, "minecraft:bucket") > 0
+    if count(&ctx.bot, "minecraft:water_bucket") > 0 {
+        return true;
+    }
+    if count(&ctx.bot, "minecraft:bucket") == 0 {
+        return false;
+    }
+    let f = ctx.feet();
+    (-24..=24).step_by(2).any(|dx: i32| {
+        (-24..=24).step_by(2).any(|dz: i32| (-6..=6).any(|dy| ctx.bot.block_name([f[0] + dx, f[1] + dy, f[2] + dz]).is_some_and(|b| short(b) == "water")))
+    })
 }
 
 /// Seeds: grass broken near until there are `n` (a few each, by chance).
