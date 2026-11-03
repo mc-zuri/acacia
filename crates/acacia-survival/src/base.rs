@@ -348,6 +348,11 @@ async fn blocks_for(ctx: &mut Ctx, n: u32) -> SkillResult {
 
 /// Within reach of a cell: walked up to unless it is.
 async fn reach(ctx: &mut Ctx, cell: [i32; 3]) -> SkillResult {
+    // Down in the mine (its mouth shut over it): out by the staircase first, no walk gets out otherwise.
+    if ctx.memory.mine.as_ref().is_some_and(|m| crate::mine::inside(m, ctx.feet())) {
+        let out: std::pin::Pin<Box<dyn std::future::Future<Output = SkillResult> + '_>> = Box::pin(crate::mine::leave(ctx));
+        out.await?;
+    }
     let eye = ctx.bot.eye_position();
     let d2 = (eye[0] - cell[0] as f32 - 0.5).powi(2) + (eye[1] - cell[1] as f32 - 0.5).powi(2) + (eye[2] - cell[2] as f32 - 0.5).powi(2);
     if d2 <= 3.5 * 3.5 {
