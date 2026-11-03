@@ -105,7 +105,15 @@ pub fn in_a_cave(ctx: &Ctx, p: [i32; 3]) -> bool {
     if ctx.dimension() != 0 {
         return false;
     }
-    let sky = (1..=24).all(|dy| ctx.bot.block_state([p[0], p[1] + dy, p[2]]).is_none_or(|s| s.is_air() || s.boxes.is_empty()));
+    // A tree is no cave: its leaves hide the sky and the air between its boughs is many cells.
+    let tree = |b: &str| is_log(b) || b.contains("leaves") || b.contains("vine");
+    if ctx.bot.block_name(p).is_some_and(tree) {
+        return false;
+    }
+    let sky = (1..=24).all(|dy| {
+        let q = [p[0], p[1] + dy, p[2]];
+        ctx.bot.block_state(q).is_none_or(|s| s.is_air() || s.boxes.is_empty()) || ctx.bot.block_name(q).is_some_and(tree)
+    });
     if sky {
         return false;
     }
