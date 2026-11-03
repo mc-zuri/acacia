@@ -150,6 +150,8 @@ pub struct Ctx {
     pub stuck: Option<String>,
     /// Mobs a fight gave up on (no way to them, no clear shot), left alone until the tick.
     pub left_alone: HashMap<u64, u64>,
+    /// Fights begun with each mob, and its health when the first began.
+    pub fight_starts: HashMap<u64, (u32, Option<f32>)>,
     /// The last housekeeping (wall time, tick, what it was doing), for the wall-clock watchdog.
     heartbeat: std::sync::Arc<std::sync::Mutex<(Instant, u64, String)>>,
     /// Commands that put the player back where its stage starts after a death (the dragon stage's
@@ -241,6 +243,7 @@ impl Ctx {
             stuck_anchor: ([0; 3], 0, 0),
             stuck: None,
             left_alone: HashMap::new(),
+            fight_starts: HashMap::new(),
             last_status: 0,
             status_timing: Default::default(),
             status_ticks: 0,
@@ -651,6 +654,8 @@ impl Ctx {
                     // In the End under a pumpkin, none comes for the player: a blow at one that wandered
                     // near only set them on it, and the fights drew it about under the dragon's breath.
                     && !(short(&e.kind) == "enderman" && self.dimension() == 2)
+                    // A drowned keeps to the water: none of the player's business while it is out of it.
+                    && !(short(&e.kind) == "drowned" && !self.in_water())
             })
             .filter(|e| e.distance_sq(me) < (FIGHT_RANGE + 1.62).powi(2))
             .map(|e| e.runtime_id);
@@ -677,6 +682,17 @@ impl Ctx {
         // A fight that gets nowhere (the mob behind a wall, out of reach and out of a clear shot) is
         // given up and the mob left alone a while, never fought on for good.
         let (start_tick, start_health) = (self.tick(), self.entity(target).and_then(|e| e.health()));
+        // Fights begun with the same mob time after time, each ending short (out of reach, under water):
+        // after eight with it unhurt, it is left alone (a drowned fought four thousand times over).
+        let starts = self.fight_starts.entry(target).or_insert((0, start_health));
+        starts.0 += 1;
+        if starts.0 >= 8 && start_health.zip(starts.1).is_none_or(|(now, then)| now >= then) {
+            let n = starts.0;
+            self.fight_starts.remove(&target);
+            self.left_alone.insert(target, self.tick() + 2400);
+            self.say(&format!("left the {kind} alone: {n} fights and unhurt"));
+            return Ok(());
+        }
         let mut closest = f32::MAX;
         let mut closer_at = start_tick;
         for _ in 0..400 {
@@ -803,6 +819,12 @@ impl Ctx {
     /// A mob a fight gave up on a little while ago.
     pub fn is_left_alone(&self, id: u64) -> bool {
         self.left_alone.get(&id).is_some_and(|until| *until > self.tick())
+    }
+
+    /// Water at the feet or the head.
+    pub fn in_water(&self) -> bool {
+        let f = self.feet();
+        [f, [f[0], f[1] + 1, f[2]]].iter().any(|p| self.bot.block_name(*p).is_some_and(|b| b.contains("water")))
     }
 
     pub fn entity(&self, id: u64) -> Option<&Entity> {
