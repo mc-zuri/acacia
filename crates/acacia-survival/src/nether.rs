@@ -336,10 +336,7 @@ async fn spiral_find(ctx: &mut Ctx, what: &str, target: fn(&str) -> bool) -> Ski
         let (dx, dz) = [(1, 0), (0, 1), (-1, 0), (0, -1)][leg as usize % 4];
         let (gx, gz) = (start[0] + dx * reach, start[2] + dz * reach);
         ctx.doing = format!("look for a {what} (XZ({gx}, {gz}))");
-        match ctx.walk(Goal::XZ(gx, gz)).await {
-            Err(e) if e.fatal() => return Err(e),
-            _ => {}
-        }
+        walk_hops(ctx, gx, gz, &|ctx: &Ctx| found(ctx).is_some()).await?;
         // Stopped well short (lava, cliffs): on by tunnel, until it is in sight.
         let here = ctx.feet();
         let short_by = (((gx - here[0]).pow(2) + (gz - here[2]).pow(2)) as f32).sqrt();
@@ -906,34 +903,12 @@ pub async fn search_leg(ctx: &mut Ctx, what: &str, found: impl Fn(&Ctx) -> bool)
     if leg == 0 {
         ctx.say(&format!("{what} search: a spiral round {} {}", start[0], start[2]));
     }
-    // In hops of 48 (a path searched for hundreds of blocks at once over rough ground cost the bot a
-    // quarter of a second a tick), until it is found, the leg's end is reached, or a hop gets nowhere.
     let leg_start = ctx.feet();
-    loop {
-        let here = ctx.feet();
-        let (dx, dz) = ((gx - here[0]) as f32, (gz - here[2]) as f32);
-        let left = dx.hypot(dz);
-        if left < 8.0 || found(ctx) {
-            break;
+    if let Err(e) = walk_hops(ctx, gx, gz, &found).await {
+        if let Some(s) = ctx.memory.searches.get_mut(what) {
+            s.leg = s.leg.saturating_sub(1);
         }
-        let step = left.min(48.0);
-        let (hx, hz) = (here[0] + (dx / left * step) as i32, here[2] + (dz / left * step) as i32);
-        let mut opts = crate::ctx::walk_opts();
-        opts.give_up_ticks = Some(600);
-        match ctx.walk_with(Goal::XZ(hx, hz), opts).await {
-            // Cut short (the night, a death): the leg not counted, so a night of interrupted walks does
-            // not use up the search.
-            Err(e) if e.fatal() => {
-                if let Some(s) = ctx.memory.searches.get_mut(what) {
-                    s.leg = s.leg.saturating_sub(1);
-                }
-                return Err(e);
-            }
-            _ => {}
-        }
-        if crate::scan::dist2(ctx.feet(), here) < 4 * 4 {
-            break;
-        }
+        return Err(e);
     }
     // Stopped well short of the leg's end (a jungle's undergrowth, a cliff, a ravine): on by tunnel, as the
     // fortress search goes, so the spiral covers the ground it says it does.
@@ -1128,4 +1103,29 @@ fn over_a_drop(ctx: &Ctx) -> bool {
         let side = [f[0] + dx, f[1], f[2] + dz];
         skills::air(ctx, side) && (1..=4).all(|d| !skills::solid(ctx, [side[0], side[1] - d, side[2]]))
     })
+}
+
+/// Towards (gx, gz) in hops of 48 (a path searched for hundreds of blocks at once over rough ground cost the
+/// bot a quarter of a second a tick), each given up after 600 ticks, until it is there, `found` says so, or a
+/// hop gets nowhere. Fails only as a walk fails fatally (the night, a death).
+pub async fn walk_hops(ctx: &mut Ctx, gx: i32, gz: i32, found: &dyn Fn(&Ctx) -> bool) -> SkillResult {
+    loop {
+        let here = ctx.feet();
+        let (dx, dz) = ((gx - here[0]) as f32, (gz - here[2]) as f32);
+        let left = dx.hypot(dz);
+        if left < 8.0 || found(ctx) {
+            return Ok(());
+        }
+        let step = left.min(48.0);
+        let (hx, hz) = (here[0] + (dx / left * step) as i32, here[2] + (dz / left * step) as i32);
+        let mut opts = crate::ctx::walk_opts();
+        opts.give_up_ticks = Some(600);
+        match ctx.walk_with(Goal::XZ(hx, hz), opts).await {
+            Err(e) if e.fatal() => return Err(e),
+            _ => {}
+        }
+        if crate::scan::dist2(ctx.feet(), here) < 4 * 4 {
+            return Ok(());
+        }
+    }
 }
