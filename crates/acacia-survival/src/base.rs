@@ -312,11 +312,13 @@ pub fn intruder(ctx: &Ctx) -> Option<u64> {
         .state()
         .entities
         .iter()
-        .filter(|e| crate::knowledge::is_hostile(&e.kind) && e.health().is_none_or(|h| h > 0.0))
+        .filter(|e| crate::knowledge::is_hostile(&e.kind) && e.health().is_none_or(|h| h > 0.0) && !ctx.is_left_alone(e.runtime_id))
         .find(|e| {
+            // Inside the rooms, not the walls nor the doorway's outside (a zombie at the shut door, out of
+            // reach, was "fought" twenty times in a tick while the ones in killed the player).
             let p = e.feet();
             let (x, y, z) = (p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
-            (o[0]..o[0] + LENGTH).contains(&x) && (o[1] - 1..o[1] + HEIGHT).contains(&y) && (o[2] - 1..o[2] + WIDTH).contains(&z)
+            (o[0] + 1..o[0] + LENGTH - 1).contains(&x) && (o[1]..o[1] + HEIGHT).contains(&y) && (o[2] + 1..o[2] + WIDTH - 1).contains(&z)
         })
         .map(|e| e.runtime_id)
 }

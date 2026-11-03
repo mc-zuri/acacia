@@ -1145,6 +1145,7 @@ async fn night_at_home(ctx: &mut Ctx, bed: Option<[i32; 3]>) -> SkillResult {
         let Some(mob) = crate::base::intruder(ctx) else { break };
         ctx.say("night: a mob in the house, fought");
         ctx.fight(mob).await?;
+        ctx.wait(1).await?;
     }
     let slept = match bed {
         Some(bed) => crate::ctx::bounded(ctx.bot.sleep(bed)).await.map_err(|e| e.to_string()),
