@@ -137,7 +137,9 @@ impl Run {
             if ctx.dimension() == crate::nether::OVERWORLD
                 && crate::milestones::food_in_bag(ctx) < 8
                 && ctx.bot.state().player.hunger < 16.0
-                && ctx.memory.reached("food")
+                // Before the food milestone too, when hurt with nothing to eat: no healing without food (it lay
+                // 12000 ticks at 1 hp in a hole, hungry, and the first harm after killed it).
+                && (ctx.memory.reached("food") || ctx.bot.state().player.health < 10.0)
                 && ctx.alive().is_ok()
             {
                 ctx.say("out of food: hunting more");
