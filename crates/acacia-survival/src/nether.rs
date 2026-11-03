@@ -911,7 +911,14 @@ pub async fn search_leg(ctx: &mut Ctx, what: &str, found: impl Fn(&Ctx) -> bool)
         let mut opts = crate::ctx::walk_opts();
         opts.give_up_ticks = Some(600);
         match ctx.walk_with(Goal::XZ(hx, hz), opts).await {
-            Err(e) if e.fatal() => return Err(e),
+            // Cut short (the night, a death): the leg not counted, so a night of interrupted walks does
+            // not use up the search.
+            Err(e) if e.fatal() => {
+                if let Some(s) = ctx.memory.searches.get_mut(what) {
+                    s.leg = s.leg.saturating_sub(1);
+                }
+                return Err(e);
+            }
             _ => {}
         }
         if crate::scan::dist2(ctx.feet(), here) < 4 * 4 {
