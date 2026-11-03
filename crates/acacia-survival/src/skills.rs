@@ -96,7 +96,20 @@ pub fn air(ctx: &Ctx, p: [i32; 3]) -> bool {
 /// the walks to it get no nearer for good.
 fn under_water(ctx: &Ctx, p: [i32; 3]) -> bool {
     // A dozen up: a lake's bed lies eight and more under its top, and the player swam over it drowning.
-    (1..=12).any(|d| ctx.bot.block_name([p[0], p[1] + d, p[2]]).is_some_and(|b| b.contains("water")))
+    if (1..=12).any(|d| ctx.bot.block_name([p[0], p[1] + d, p[2]]).is_some_and(|b| b.contains("water"))) {
+        return true;
+    }
+    // A tree standing in water (a swamp's, a mangrove's in its roots): its trunk is cut from in the water,
+    // where the player was held under and drowned, twice at one tree. Its base, and the water round it.
+    if ctx.bot.block_name(p).is_some_and(is_log) {
+        let mut base = p;
+        while base[1] > p[1] - 12 && ctx.bot.block_name([base[0], base[1] - 1, base[2]]).is_some_and(is_log) {
+            base[1] -= 1;
+        }
+        let wet = |q: [i32; 3]| ctx.bot.block_name(q).is_some_and(|b| b.contains("water") || b.contains("mangrove_roots"));
+        return [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| wet([base[0] + dx, base[1], base[2] + dz]) || wet([base[0] + dx, base[1] - 1, base[2] + dz]));
+    }
+    false
 }
 
 /// A block that opens on a cave: out of the sky's reach, with a large pocket of air round it (where the
