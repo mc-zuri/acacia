@@ -162,6 +162,7 @@ pub struct Ctx {
     /// (`ACACIA_SURVIVAL_NO_MOBS=zombie,witch`; `ACACIA_SURVIVAL_NO_ZOMBIES=1` is every kind of zombie): no game
     /// rule spares one kind of mob.
     pub kept_out: Vec<String>,
+    pub kept_out_at: u64,
     /// Mine trips nested in each other (a mine's torches need coal, coal is mined): only the outer one
     /// fetches torches, and no more than two deep.
     pub mine_depth: u32,
@@ -270,6 +271,7 @@ impl Ctx {
             fight_depth: 0,
             near_only: false,
             kept_out: kept_out(),
+            kept_out_at: 0,
             mine_depth: 0,
             torch_retry_at: 0,
             gathering: None,
@@ -527,7 +529,9 @@ impl Ctx {
         if tick % 5 == 0 {
             self.scan.poll(&self.bot);
         }
-        if tick % 40 == 0 {
+        // Due by time, not on a tick's number (a tick that is skipped would skip it).
+        if !self.kept_out.is_empty() && tick >= self.kept_out_at {
+            self.kept_out_at = tick + 40;
             for kind in &self.kept_out {
                 self.bot.client().command(&format!("kill @e[type={kind}]"));
             }
