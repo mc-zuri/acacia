@@ -925,6 +925,22 @@ pub async fn search_leg(ctx: &mut Ctx, what: &str, found: impl Fn(&Ctx) -> bool)
             break;
         }
     }
+    // Stopped well short of the leg's end (a jungle's undergrowth, a cliff, a ravine): on by tunnel, as the
+    // fortress search goes, so the spiral covers the ground it says it does.
+    let here = ctx.feet();
+    let short_by = (((gx - here[0]).pow(2) + (gz - here[2]).pow(2)) as f32).sqrt();
+    if short_by > 24.0 && !found(ctx) {
+        match skills::tunnel_toward(ctx, gx, gz, 64, &found).await {
+            Err(e) if e.fatal() => {
+                if let Some(s) = ctx.memory.searches.get_mut(what) {
+                    s.leg = s.leg.saturating_sub(1);
+                }
+                return Err(e);
+            }
+            Err(e) => ctx.note_error(&e),
+            Ok(_) => {}
+        }
+    }
     // The leg went nowhere (no way on from here): out by exploring (which tunnels, or steps out by hand),
     // and the leg not counted, so a spot with no walk out does not use up the search in a few hundred
     // ticks.
