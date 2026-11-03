@@ -154,6 +154,8 @@ pub struct Ctx {
     pub foraging: bool,
     /// Torches set down in tunnels.
     pub torches: Vec<[i32; 3]>,
+    /// No torch is made before this tick (the last craft was refused).
+    pub torch_retry_at: u64,
     /// What is being gathered for stock (`#logs`): not taken out of the storage it is meant to fill.
     pub gathering: Option<String>,
     /// Fights begun with each mob, and its health when the first began.
@@ -251,6 +253,7 @@ impl Ctx {
             left_alone: HashMap::new(),
             foraging: false,
             torches: Vec::new(),
+            torch_retry_at: 0,
             gathering: None,
             fight_starts: HashMap::new(),
             last_status: 0,
@@ -600,6 +603,14 @@ impl Ctx {
     }
 
     pub async fn walk_with(&mut self, goal: Goal, mut opts: GotoOpts) -> SkillResult {
+        // From in the mine to somewhere out of it: up its staircase first, never a way dug of the walk's own.
+        if let Some(m) = &self.memory.mine
+            && m.dug.contains(&self.feet())
+            && !goal_in_mine(&goal, &m.dug)
+            && self.dimension() == 0
+        {
+            Box::pin(crate::mine::leave(self)).await?;
+        }
         // In the End a bridge leads out over the void: no bridging there.
         if self.dimension() == 2 {
             opts.search.allow_bridge = false;
@@ -954,6 +965,15 @@ fn wall_watchdog(name: &str) -> std::sync::Arc<std::sync::Mutex<(Instant, u64, S
 }
 
 /// Walking that digs and bridges with what the bag has.
+/// Whether a goal lies in the mine's own cells (a walk there stays inside it).
+fn goal_in_mine(goal: &Goal, dug: &std::collections::HashSet<[i32; 3]>) -> bool {
+    match goal {
+        Goal::Block(p) => dug.contains(p),
+        Goal::Near(p, r) => *r <= 3.0 && (dug.contains(p) || dug.contains(&[p[0], p[1] - 1, p[2]]) || dug.contains(&[p[0], p[1] + 1, p[2]])),
+        _ => false,
+    }
+}
+
 pub fn walk_opts() -> GotoOpts {
     let mut opts = GotoOpts::default();
     opts.search.allow_dig = true;

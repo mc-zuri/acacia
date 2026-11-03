@@ -416,8 +416,9 @@ fn level_at(ctx: &mut Ctx, bottom: [i32; 3]) -> usize {
 /// walls taken where safe. A level used up, the staircase goes on down to the next.
 pub async fn branch_mine(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&str>) -> SkillResult {
     let result = mine_levels(ctx, source, n, want).await;
-    // Out by the staircase, whatever came of it (a walk home from down there would dig its own way up).
-    if !matches!(result, Err(SkillError::Died | SkillError::Disconnected)) && ctx.alive().is_ok() {
+    // Out by the staircase when it failed (a walk out of the mine goes up the staircase by itself; done,
+    // the player stays below for the next ore).
+    if result.is_err() && !matches!(result, Err(SkillError::Died | SkillError::Disconnected)) && ctx.alive().is_ok() {
         match leave(ctx).await {
             Err(e) if e.fatal() && !matches!(e, SkillError::Interrupted(_)) => return Err(e),
             _ => {}
@@ -532,7 +533,11 @@ pub async fn leave(ctx: &mut Ctx) -> SkillResult {
     }
     let top = m.stairs[0];
     ctx.doing = "out of the mine by the staircase".into();
-    go(ctx, top).await
+    // The night's rule (stop where you are) not for this walk: it is the way to shelter.
+    let was = std::mem::replace(&mut ctx.sheltering, true);
+    let r = go(ctx, top).await;
+    ctx.sheltering = was;
+    r
 }
 
 /// Whether a source is mined in the branch mine: what lies under the ground (an ore of a depth, the

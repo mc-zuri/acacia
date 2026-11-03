@@ -181,9 +181,17 @@ pub async fn light_tunnel(ctx: &mut Ctx) -> SkillResult {
         if count(&ctx.bot, "minecraft:coal") + count(&ctx.bot, "minecraft:charcoal") == 0 {
             return Ok(());
         }
+        if ctx.tick() < ctx.torch_retry_at {
+            return Ok(());
+        }
         match planner::obtain(ctx, "minecraft:torch", 8).await {
             Err(e) if e.fatal() => return Err(e),
-            Err(_) => return Ok(()),
+            Err(e) => {
+                // Refused (the recipe would not take what the bag has): not again at every step.
+                ctx.torch_retry_at = ctx.tick() + 2400;
+                ctx.note_error(&e);
+                return Ok(());
+            }
             Ok(()) => {}
         }
     }
@@ -1048,6 +1056,11 @@ pub fn bed_item(ctx: &Ctx) -> Option<String> {
 /// Sleeps the night through in its own bed (placed, slept in, taken back up in the morning), else
 /// digs two blocks down, closes the hole over the head and waits for the morning.
 pub async fn shelter(ctx: &mut Ctx) -> SkillResult {
+    // Down in the mine: out by its staircase first (a walk home from there would dig its own way up).
+    match crate::mine::leave(ctx).await {
+        Err(e) if matches!(e, SkillError::Died | SkillError::Disconnected) => return Err(e),
+        _ => {}
+    }
     ctx.sheltering = true;
     // Home near: the night in its bed (or, the bed not to be slept in, inside the house).
     if crate::base::built(ctx, crate::base::Room::Living) && crate::base::near_home(ctx, HOME_NIGHTS) {
