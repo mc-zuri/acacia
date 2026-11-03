@@ -435,7 +435,10 @@ async fn step(ctx: &mut Ctx, to: [i32; 3], sky_ok: bool, source: &MineSource, ta
                 Ok(()) => {}
             }
         }
-        if skills::count_torches(ctx) == 0 {
+        // The first level (a dozen under the entrance, its mouth shut behind) is dug unlit when there is no
+        // coal yet to light it: the first stone and coal come from it. Deeper, never.
+        let shallow = ctx.memory.mine.as_ref().is_some_and(|m| to[1] >= m.stairs[0][1] - 14);
+        if skills::count_torches(ctx) == 0 && !shallow {
             return Err(SkillError::Failed("dark: no torches left for the mine".into()));
         }
     }
@@ -547,12 +550,13 @@ async fn mine_levels(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&s
     // (A craft at a time: the server refused twelve at once, and took four.)
     for _ in 0..6 {
         let have = skills::count_torches(ctx);
-        if have >= 24 || ctx.mine_depth > 1 {
+        if have >= 24 || ctx.mine_depth > 1 || ctx.tick() < ctx.torch_retry_at {
             break;
         }
         match crate::planner::obtain(ctx, "minecraft:torch", have + 4).await {
             Err(e) if e.fatal() => return Err(e),
             Err(e) => {
+                ctx.torch_retry_at = ctx.tick() + 2400;
                 ctx.say(&format!("mine: short of torches ({have}: {e})"));
                 break;
             }
