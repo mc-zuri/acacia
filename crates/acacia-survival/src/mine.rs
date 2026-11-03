@@ -577,7 +577,12 @@ pub async fn branch_mine(ctx: &mut Ctx, source: &MineSource, n: u32, want: Optio
     ctx.mine_depth -= 1;
     // A mine that fails trip after trip for its own reasons (a cell it cannot reach, a block hidden, a way
     // shut: 8 trips in a row, the stone milestone held up) is begun again elsewhere.
-    let own = matches!(result, Err(SkillError::NoPath(_) | SkillError::Failed(_) | SkillError::Stuck(_)));
+    // (Not an ore hidden or out of a clear reach: the mine was fine, its walls only, and was begun again
+    // for it.)
+    let own = match &result {
+        Err(SkillError::NoPath(w) | SkillError::Failed(w) | SkillError::Stuck(w)) => !(w.contains("not visible") || w.contains("behind other blocks") || w.contains("out of reach")),
+        _ => false,
+    };
     let fails = match ctx.memory.mine.as_mut() {
         Some(m) if own => {
             m.fails += 1;
