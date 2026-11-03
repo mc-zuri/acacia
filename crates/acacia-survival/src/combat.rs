@@ -57,7 +57,7 @@ pub fn foes(ctx: &Ctx) -> Vec<Foe> {
         .state()
         .entities
         .iter()
-        .filter(|e| is_hostile(&e.kind) && e.health().is_none_or(|h| h > 0.0) && e.distance_sq(&me) < WATCH * WATCH)
+        .filter(|e| is_hostile(&e.kind) && e.health().is_none_or(|h| h > 0.0) && e.distance_sq(&me) < WATCH * WATCH && !ctx.is_left_alone(e.runtime_id))
         .filter(|e| !(short(&e.kind) == "enderman" && e.distance_sq(&me) > 9.0))
         .map(|e| {
             let p = e.feet();
@@ -136,8 +136,127 @@ pub struct Brawl {
 }
 
 impl Brawl {
-    /// One tick of the fight: what the player does now. False when no hostile is near any more.
+    /// One tick of the fight (the turtle's: the shield up all the time, turned where the most harm comes
+    /// from; a blow only when nothing else can strike meanwhile). False when no hostile is near any more.
     pub async fn tick(&mut self, ctx: &mut Ctx) -> SkillResult<bool> {
+        if std::env::var("ACACIA_COMBAT_OLD").is_ok() {
+            return self.tick_old(ctx).await;
+        }
+        let foes = foes(ctx);
+        self.doing = "?";
+        if foes.is_empty() {
+            release(ctx);
+            return Ok(false);
+        }
+        let me = ctx.me();
+        let (mx, my, mz) = (me.x, me.y, me.z);
+        let dir = |f: &Foe| yaw_to(f.at[0] - mx, f.at[2] - mz);
+        let pitch_to = |f: &Foe| {
+            let (dx, dz) = (f.at[0] - mx, f.at[2] - mz);
+            (-(f.at[1] + 0.9 - my).atan2((dx * dx + dz * dz).sqrt().max(0.1))).to_degrees()
+        };
+        let arrow = incoming_arrow(ctx);
+        let melee: Vec<&Foe> = foes.iter().filter(|f| !f.shooter() && !f.creeper()).collect();
+        // What threatens, from which way, how much.
+        let mut threats: Vec<(f32, f32)> = Vec::new();
+        if let Some([ax, az]) = arrow {
+            threats.push((yaw_to(ax, az), 10.0));
+        }
+        for f in &foes {
+            let w = if f.creeper() {
+                if f.fuse { 10.0 } else if f.dist < 8.0 { 5.0 } else { 0.0 }
+            } else if f.shooter() {
+                if f.dist < 20.0 { 2.0 } else { 0.0 }
+            } else if f.dist < 6.0 {
+                3.0 + (6.0 - f.dist)
+            } else {
+                0.0
+            };
+            if w > 0.0 {
+                threats.push((dir(f), w));
+            }
+        }
+        // The look that covers most of it within the shield's arc.
+        let cover = |yaw: f32| threats.iter().filter(|(d, _)| angle_diff(*d, yaw) <= 70.0).map(|(_, w)| w).sum::<f32>();
+        let best = threats.iter().map(|(d, _)| *d).max_by(|a, b| cover(*a).total_cmp(&cover(*b)));
+        let nearest = &foes[0];
+        let mut m = Move { yaw: best.unwrap_or_else(|| dir(nearest)), pitch: pitch_to(nearest).clamp(-30.0, 30.0), shield: true, ..Move::default() };
+        // A mob near and outside the arc: back off from it, still facing the arc (so it comes round to the
+        // front).
+        let uncovered: Vec<&Foe> = foes.iter().filter(|f| !f.shooter() && f.dist < 4.5 && angle_diff(dir(f), m.yaw) > 70.0).collect();
+        if !uncovered.is_empty() {
+            let (sx, sz) = uncovered.iter().fold((0.0, 0.0), |(x, z), f| (x + f.at[0] - mx, z + f.at[2] - mz));
+            let n = (sx * sx + sz * sz).sqrt().max(0.01);
+            m.go = Some(flee_dir(ctx, &foes, [-sx / n, -sz / n]));
+        }
+        // A blow: the target in reach and in front, its guard over, no arrow on its way, nothing else
+        // close that could strike while the shield is down.
+        let target = melee.iter().copied().chain(foes.iter().filter(|f| f.creeper() && !f.fuse)).filter(|f| f.dist < STRIKE + 0.3 && angle_diff(dir(f), m.yaw) <= 60.0).min_by(|a, b| a.dist.total_cmp(&b.dist));
+        let others_close = melee.iter().filter(|f| f.dist < 3.5).count() > 1;
+        if let Some(t) = target
+            && arrow.is_none()
+            && uncovered.is_empty()
+            && !others_close
+            && ctx.tick() >= self.last_blow + GUARD
+            && !foes.iter().any(|f| f.creeper() && f.fuse)
+        {
+            self.doing = "strike";
+            let (dx, dz) = (t.at[0] - mx, t.at[2] - mz);
+            let n = (dx * dx + dz * dz).sqrt().max(0.01);
+            apply(ctx, Move { yaw: dir(t), pitch: pitch_to(t), shield: false, go: Some([dx / n, dz / n]), sprint: true, ..Move::default() });
+            ctx.step().await?;
+            match ctx.bot.click_entity_aimed(t.id, true) {
+                Ok(()) => {
+                    self.last_blow = ctx.tick();
+                    self.blows += 1;
+                }
+                Err(acacia_bot::ActionError::Disconnected) => return Err(SkillError::Disconnected),
+                Err(_) => {}
+            }
+            apply(ctx, Move { go: None, ..m });
+            ctx.step().await?;
+            return Ok(true);
+        }
+        // The bow: for a shooter, a witch or a quiet creeper, with no melee mob within ten and no arrow coming.
+        let bow = crate::planner::count(&ctx.bot, "bow") > 0 && crate::planner::count(&ctx.bot, "arrow") > 0;
+        let shot = foes.iter().filter(|f| f.creeper() && !f.fuse && f.dist > 6.0).chain(foes.iter().filter(|f| f.shooter())).find(|f| f.dist < 22.0 && crate::nether::clear_shot(ctx, f.id));
+        if bow
+            && arrow.is_none()
+            && !melee.iter().any(|f| f.dist < 10.0)
+            && !foes.iter().any(|f| f.creeper() && f.dist < 6.0)
+            && let Some(t) = shot
+        {
+            release(ctx);
+            self.doing = "shoot";
+            let id = t.id;
+            Box::pin(crate::nether::shoot(ctx, id)).await?;
+            crate::skills::equip_best(ctx, "sword").await;
+            return Ok(true);
+        }
+        // Nothing to strike or shoot: towards the nearest melee mob when it is off (shield up), else hold.
+        if m.go.is_none()
+            && let Some(f) = melee.first()
+            && f.dist > STRIKE
+            && !foes.iter().any(|c| c.creeper() && c.dist < 8.0)
+        {
+            let (dx, dz) = (f.at[0] - mx, f.at[2] - mz);
+            let n = (dx * dx + dz * dz).sqrt().max(0.01);
+            m.go = Some([dx / n, dz / n]);
+            // Alone and far, no shooter about: at a walk (under the shield the walk is slow).
+            if f.dist > 8.0 && !foes.iter().any(|f| f.shooter()) {
+                m.shield = false;
+                m.sprint = true;
+            }
+        }
+        self.doing = if m.go.is_some() { if uncovered.is_empty() { "advance" } else { "give way" } } else { "guard" };
+        apply(ctx, m);
+        ctx.step().await?;
+        Ok(true)
+    }
+
+    /// The first fight (by mob kind, with fleeing from creepers): kept for comparison
+    /// (`ACACIA_COMBAT_OLD`).
+    async fn tick_old(&mut self, ctx: &mut Ctx) -> SkillResult<bool> {
         let foes = foes(ctx);
         self.doing = "?";
         if foes.is_empty() {
@@ -246,8 +365,11 @@ impl Brawl {
         // A witch first, unless a melee mob is on the player: from range it throws its potions (no shield
         // stops a splash) and drinks its healing, so it is killed fast.
         let witch = foes.iter().find(|f| f.kind == "witch" && f.dist < 20.0);
+        // Then a skeleton in the open (they do most of the harm): rushed while no melee mob is near.
+        let skeleton = foes.iter().find(|f| f.shooter() && f.kind != "witch" && f.dist < 20.0 && crate::nether::clear_shot(ctx, f.id));
         let focus = witch
             .filter(|_| !melee.iter().any(|f| f.dist < 3.5))
+            .or_else(|| skeleton.filter(|_| std::env::var("ACACIA_COMBAT_RUSH").is_ok() && !melee.iter().any(|f| f.dist < 5.0)))
             .or_else(|| melee.first().copied().filter(|f| f.dist < 8.0))
             .or_else(|| foes.iter().find(|f| f.shooter()))
             .or_else(|| foes.first())
@@ -286,9 +408,12 @@ impl Brawl {
         let ready = ctx.tick() >= self.last_blow + GUARD;
         if arrow.is_none() && reach && ready && !focus.creeper_close() {
             self.doing = "strike";
-            // The shield kept up through the blow (`ACACIA_COMBAT_STRIKE_GUARDED`), or lowered for it.
+            // The shield kept up through the blow (`ACACIA_COMBAT_STRIKE_GUARDED`), or lowered for it; the
+            // blow struck at a sprint (it throws the mob back the further).
             let guarded = std::env::var("ACACIA_COMBAT_STRIKE_GUARDED").is_ok();
-            apply(ctx, Move { shield: guarded, ..m });
+            let [dx, dz] = from_me(focus);
+            let n = (dx * dx + dz * dz).sqrt().max(0.01);
+            apply(ctx, Move { shield: guarded, go: Some([dx / n, dz / n]), sprint: true, ..m });
             if !guarded {
                 ctx.step().await?;
             }
@@ -321,6 +446,25 @@ impl Brawl {
             self.backing -= 1;
             let yaw = m.yaw.to_radians();
             m.go = Some([yaw.sin(), -yaw.cos()]);
+        } else if m.go.is_none() && std::env::var("ACACIA_COMBAT_RUSH").is_ok() && focus.shooter() && focus.kind != "witch" && focus.dist > STRIKE {
+            // At a skeleton: at a sprint, weaving (its arrows go where the player was), the shield up only
+            // for an arrow on its way.
+            let [dx, dz] = from_me(focus);
+            let n = (dx * dx + dz * dz).sqrt().max(0.01);
+            let weave = if (ctx.tick() / 10) % 2 == 0 { 0.7 } else { -0.7 };
+            m.go = Some([dx / n - dz / n * weave, dz / n + dx / n * weave]);
+            m.shield = arrow.is_some();
+            m.sprint = !m.shield;
+            if !m.shield {
+                (m.yaw, m.pitch) = face(focus);
+            }
+        } else if m.go.is_none() && !focus.creeper() && !focus.shooter() && focus.dist <= STRIKE + 0.5 {
+            // A melee mob in reach, its guard not yet over: round it (circling, the shield up), so the others
+            // come at the front and not the back.
+            let [dx, dz] = from_me(focus);
+            let n = (dx * dx + dz * dz).sqrt().max(0.01);
+            let side = if (ctx.tick() / 40) % 2 == 0 { 1.0 } else { -1.0 };
+            m.go = Some([-dz / n * side, dx / n * side]);
         } else if m.go.is_none() && focus.kind == "witch" && focus.dist > STRIKE {
             // At a witch: fast and weaving (its potions are thrown where the player was going).
             let [dx, dz] = from_me(focus);
@@ -431,6 +575,10 @@ pub async fn brawl(ctx: &mut Ctx, max: u64) -> SkillResult {
     ctx.guarded_draw = true;
     while ctx.tick() < start + max {
         ctx.alive()?;
+        // Done when none is near any more (one far off behind a wall is no fight).
+        if foes(ctx).iter().all(|f| f.dist > 16.0) {
+            break;
+        }
         if !b.tick(ctx).await? {
             break;
         }
