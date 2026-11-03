@@ -452,10 +452,11 @@ impl Ctx {
         self.bot.stop_pathing();
         let tick = self.tick();
         self.log.collapsed(tick, "drowning", "reflex drowning (swim up)");
-        for _ in 0..200 {
+        let mut last_y = self.feet()[1];
+        for i in 0..200 {
             if let Some(c) = self.bot.controls() {
                 c.jump = true;
-                c.forward = 0.0;
+                c.forward = if (i / 20) % 2 == 1 { 1.0 } else { 0.0 };
                 c.pitch = -60.0;
             }
             self.bot.wait_ticks(1).await?;
@@ -464,6 +465,20 @@ impl Ctx {
             let (air, max) = self.bot.state().player.air;
             if air >= max {
                 break;
+            }
+            // Not rising (a block over the water: ice, a ledge, the cave's roof): what is over the head is
+            // dug out, else it swims on to where the water is open (it drowned held under for a whole day).
+            if i % 20 == 19 {
+                let f = self.feet();
+                if f[1] <= last_y {
+                    let head = [f[0], f[1] + 2, f[2]];
+                    let solid = self.bot.block_state(head).is_some_and(|b| !b.is_air() && !b.is_liquid() && !b.boxes.is_empty());
+                    if solid {
+                        let dig: std::pin::Pin<Box<dyn std::future::Future<Output = SkillResult> + '_>> = Box::pin(crate::skills::dig(self, head));
+                        let _ = dig.await;
+                    }
+                }
+                last_y = self.feet()[1];
             }
         }
         if let Some(c) = self.bot.controls() {
