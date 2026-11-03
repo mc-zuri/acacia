@@ -866,7 +866,7 @@ impl Ctx {
 
 /// The wall time one bot action may take: past it the action counts as timed out, so nothing
 /// waits forever on an answer that will not come.
-const ACT_WALL: std::time::Duration = std::time::Duration::from_secs(60);
+const ACT_WALL: std::time::Duration = std::time::Duration::from_secs(20);
 
 pub async fn bounded<T>(action: impl std::future::Future<Output = Result<T, ActionError>>) -> Result<T, ActionError> {
     tokio::time::timeout(ACT_WALL, action).await.unwrap_or_else(|_| {
