@@ -193,6 +193,14 @@ pub fn pick_site(ctx: &Ctx) -> Option<[i32; 3]> {
         }
     }
     let trees = |x: i32, z: i32, y: i32| (1..=4).any(|dy| ctx.bot.block_name([x, y + dy, z]).is_some_and(crate::knowledge::is_log));
+    // Not by witches (a hut's witches killed it at its door again and again): where one is in sight, or
+    // where one killed the player.
+    let mut witches: Vec<[i32; 3]> = ctx.bot.state().entities.iter().filter(|e| short(&e.kind) == "witch").map(|e| {
+        let f = e.feet();
+        [f.x as i32, f.y as i32, f.z as i32]
+    }).collect();
+    witches.extend(ctx.memory.deaths.iter().filter(|d| d.cause.contains("witch") && d.dimension == crate::nether::OVERWORLD).map(|d| d.at));
+    let by_witches = |x: i32, z: i32| witches.iter().any(|w| (w[0] - x).pow(2) + (w[2] - z).pow(2) < 48 * 48);
     let mut best: Option<(i64, [i32; 3])> = None;
     for ox in (feet[0] - SITE_RANGE..=feet[0] + SITE_RANGE - lx).step_by(2) {
         for oz in (feet[2] - SITE_RANGE..=feet[2] + SITE_RANGE - lz).step_by(2) {
@@ -209,7 +217,7 @@ pub fn pick_site(ctx: &Ctx) -> Option<[i32; 3]> {
                     }
                 }
             }
-            if wet {
+            if wet || by_witches(ox + lx / 2, oz + lz / 2) {
                 continue;
             }
             ys.sort_unstable();
