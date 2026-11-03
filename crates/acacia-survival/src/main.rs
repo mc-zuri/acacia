@@ -52,7 +52,9 @@ fn main() {
     let workers: Vec<_> = (0..parallel.max(1))
         .map(|_| {
             let (jobs, results) = (jobs.clone(), results.clone());
-            std::thread::spawn(move || {
+            // A deep stack: the plans nest futures deep (a house's walls, the stone for them, the mine that
+            // gives it, its staircase), and the default two megabytes overflowed at the first stair.
+            std::thread::Builder::new().stack_size(128 << 20).spawn(move || {
                 let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
                 loop {
                     let Some(job) = jobs.lock().expect("jobs").pop() else { break };
@@ -60,6 +62,7 @@ fn main() {
                     results.lock().expect("results").push(result);
                 }
             })
+            .expect("a session thread")
         })
         .collect();
     for w in workers {
