@@ -478,10 +478,18 @@ async fn recover(ctx: &mut Ctx) -> bool {
         } else {
             // Away from them first (the spawn is where they wait): a hole dug among them is a grave.
             let me = ctx.me();
-            let near: Vec<[f32; 3]> = ctx.bot.state().entities.iter().filter(|e| is_hostile(&e.kind) && e.distance_sq(&me) < 12.0 * 12.0).map(|e| {
+            let mut near: Vec<[f32; 3]> = ctx.bot.state().entities.iter().filter(|e| is_hostile(&e.kind) && e.distance_sq(&me) < 12.0 * 12.0).map(|e| {
                 let f = e.feet();
                 [f.x, f.y, f.z]
             }).collect();
+            // Away from the witches' places too, weighed thrice (away from the mobs alone led it to their hut,
+            // and the skeletons by it shot it).
+            if !near.is_empty() {
+                let f = ctx.feet();
+                for w in ctx.memory.witches.iter().filter(|w| crate::scan::dist2(**w, f) < 96 * 96) {
+                    near.extend([[w[0] as f32, w[1] as f32, w[2] as f32]; 3]);
+                }
+            }
             if !near.is_empty() {
                 let n = near.len() as f32;
                 let c = near.iter().fold([0.0f32; 3], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n, a[2] + p[2] / n]);
