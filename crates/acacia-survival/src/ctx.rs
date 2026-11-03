@@ -405,7 +405,7 @@ impl Ctx {
                     self.bot.wait_ticks(4).await?;
                     // Up again with the bucket, already in hand (the poured one emptied in place).
                     let water = [ground[0], ground[1] + 1, ground[2]];
-                    let _ = bounded(self.bot.use_item_on_block(water, acacia_bot::interact::Face::Up)).await;
+                    let _ = bounded(self.bot.use_item_on_liquid(water)).await;
                     break;
                 }
             }

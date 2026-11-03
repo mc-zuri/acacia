@@ -52,6 +52,22 @@ impl Bot {
         self.click_block(pos, face, relative(pos, aim), SwingSource::Interact)
     }
 
+    /// Uses the held item on the top of the liquid at `pos` (a bucket filled from a water or lava source).
+    /// A liquid has no face the sight takes for a block's, so it is aimed at without the visibility test: the
+    /// client clicks the source the look's liquid-clipped ray meets, its top.
+    pub async fn use_item_on_liquid(&mut self, pos: BlockPos) -> Result<(), ActionError> {
+        let distance = block_distance(self.eye_position(), pos);
+        if distance > BLOCK_REACH {
+            return Err(ActionError::NotPossible(format!("liquid {pos:?} is {distance:.2} blocks away")));
+        }
+        if !self.block_at(pos).is_some_and(|(_, s)| s.is_liquid()) {
+            return Err(ActionError::NotPossible(format!("no liquid at {pos:?}")));
+        }
+        let aim = [pos[0] as f32 + 0.5, pos[1] as f32 + 0.9, pos[2] as f32 + 0.5];
+        self.look_at(aim).await?;
+        self.click_block(pos, Face::Up, relative(pos, aim), SwingSource::Interact)
+    }
+
     /// Clicks the door, gate or trapdoor at `pos` and waits for the server to show it `open` (or closed). One
     /// click only: a second would toggle it back were the first just late.
     pub(crate) async fn door_confirmed(&mut self, pos: BlockPos, open: bool) -> Result<(), ActionError> {

@@ -985,7 +985,9 @@ pub async fn fill_bucket(ctx: &mut Ctx) -> SkillResult {
         }
         hold(ctx, "bucket").await?;
         crate::ctx::bounded(ctx.bot.look_at([w[0] as f32 + 0.5, w[1] as f32 + 0.9, w[2] as f32 + 0.5])).await?;
-        let _ = crate::ctx::bounded(ctx.bot.use_item_on_block(w, Face::Up)).await;
+        if let Err(e) = crate::ctx::bounded(ctx.bot.use_item_on_liquid(w)).await {
+            tracing::debug!(?w, %e, "bucket on the water refused");
+        }
         ctx.wait(4).await?;
         if count(&ctx.bot, "water_bucket") > 0 {
             return Ok(());
@@ -1039,7 +1041,7 @@ pub async fn cast_obsidian(ctx: &mut Ctx) -> SkillResult {
     let water = [shore[0], shore[1] + 1, shore[2]];
     if count(&ctx.bot, "bucket") > 0 {
         hold(ctx, "bucket").await?;
-        let _ = crate::ctx::bounded(ctx.bot.use_item_on_block(water, Face::Up)).await;
+        let _ = crate::ctx::bounded(ctx.bot.use_item_on_liquid(water)).await;
         ctx.wait(4).await?;
     }
     ctx.scan.poll(&ctx.bot);
