@@ -77,6 +77,9 @@ pub struct Mine {
     /// them met it at the bottom).
     #[serde(default)]
     pub sealed: bool,
+    /// Trips in a row that failed in the mine itself (no way, a cell not reached): at 4 it is begun again.
+    #[serde(default)]
+    pub fails: u32,
 }
 
 /// The two cells that shut the staircase from the surface: the first step's own cell, and the second's
@@ -564,6 +567,21 @@ pub async fn branch_mine(ctx: &mut Ctx, source: &MineSource, n: u32, want: Optio
     ctx.mine_depth += 1;
     let result = mine_levels(ctx, source, n, want).await;
     ctx.mine_depth -= 1;
+    // A mine that fails trip after trip for its own reasons (a cell it cannot reach, a block hidden, a way
+    // shut: 8 trips in a row, the stone milestone held up) is begun again elsewhere.
+    let own = matches!(result, Err(SkillError::NoPath(_) | SkillError::Failed(_) | SkillError::Stuck(_)));
+    let fails = match ctx.memory.mine.as_mut() {
+        Some(m) if own => {
+            m.fails += 1;
+            m.fails
+        }
+        Some(m) if result.is_ok() => {
+            m.fails = 0;
+            0
+        }
+        _ => 0,
+    };
+
     // Out by the staircase when it failed (a walk out of the mine goes up the staircase by itself; done,
     // the player stays below for the next ore).
     if result.is_err() && !matches!(result, Err(SkillError::Died | SkillError::Disconnected)) && ctx.alive().is_ok() {
@@ -571,6 +589,10 @@ pub async fn branch_mine(ctx: &mut Ctx, source: &MineSource, n: u32, want: Optio
             Err(e) if e.fatal() && !matches!(e, SkillError::Interrupted(_)) => return Err(e),
             _ => {}
         }
+    }
+    // Out of the old one first, by its own staircase.
+    if fails >= 4 && ctx.memory.mine.as_ref().is_some_and(|m| m.restarts < 6) {
+        begin_again(ctx);
     }
     result
 }
