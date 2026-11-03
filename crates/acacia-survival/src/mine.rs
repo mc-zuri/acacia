@@ -79,12 +79,13 @@ pub struct Mine {
     pub sealed: bool,
 }
 
-/// The two cells that shut the staircase from the surface: the first step's own cell, and the top of the
-/// second (what is left open above them leads nowhere). Both are seen and reached from the second step.
+/// The two cells that shut the staircase from the surface: the first step's own cell, and the second's
+/// head cell (its top is the open air over the ground; what is left open above them leads nowhere). The
+/// first is filled from the second step, the second from the third.
 pub fn mouth(m: &Mine) -> Option<[[i32; 3]; 2]> {
     let s1 = *m.stairs.get(1)?;
     let s2 = *m.stairs.get(2)?;
-    Some([s1, up(s2, 2)])
+    Some([s1, up(s2, 1)])
 }
 
 /// The staircase shut behind the player (standing a step or two below its mouth).
@@ -94,7 +95,12 @@ async fn seal(ctx: &mut Ctx) -> SkillResult {
         return Ok(());
     }
     let mut why = String::new();
+    let f = ctx.feet();
     for c in cells {
+        // Not where the player stands (the second's head is filled from the third step).
+        if c == f || c == up(f, 1) {
+            continue;
+        }
         if !skills::solid(ctx, c) {
             let Some(block) = skills::building_block(ctx) else { break };
             // (The face the eye sees first: a blind click on the first solid face was refused.)
@@ -103,9 +109,8 @@ async fn seal(ctx: &mut Ctx) -> SkillResult {
             }
         }
     }
-    if !cells.iter().all(|c| skills::solid(ctx, *c)) {
+    if !cells.iter().all(|c| skills::solid(ctx, *c)) && !cells.iter().any(|c| *c == f || *c == up(f, 1)) {
         let tick = ctx.tick();
-        let f = ctx.feet();
         ctx.log.collapsed(tick, "mine not sealed", &format!("mine: the staircase could not be shut behind (from {f:?}, cells {cells:?}: {why})"));
     }
     if cells.iter().all(|c| skills::solid(ctx, *c)) {
@@ -448,7 +453,7 @@ async fn descend(ctx: &mut Ctx, y: i32, source: &MineSource, tally: &mut Tally) 
                         m.dir = dir;
                     }
                     // Two steps down a new staircase: its mouth shut behind.
-                    if ctx.memory.mine.as_ref().is_some_and(|m| m.stairs.len() == 3) {
+                    if ctx.memory.mine.as_ref().is_some_and(|m| m.stairs.len() == 3 || m.stairs.len() == 4) {
                         seal(ctx).await?;
                     }
                     stepped = true;
@@ -666,7 +671,7 @@ async fn go_stairs(ctx: &mut Ctx, to: usize) -> SkillResult {
             if ctx.memory.mine.as_ref().is_some_and(|m| !lit(m, s)) && skills::count_torches(ctx) > 0 {
                 light_tunnel(ctx).await?;
             }
-            if i == 2 {
+            if i == 2 || i == 3 {
                 seal(ctx).await?;
             }
         }
@@ -680,14 +685,14 @@ pub async fn leave(ctx: &mut Ctx) -> SkillResult {
     if !m.dug.contains(&ctx.feet()) {
         return Ok(());
     }
-    let has_below = m.stairs.len() > 2;
+    let has_below = m.stairs.len() > 3;
     ctx.doing = "out of the mine by the staircase".into();
     // The night's rule (stop where you are) not for this walk: it is the way to shelter.
     let was = std::mem::replace(&mut ctx.sheltering, true);
     let r = async {
         // Up the staircase from wherever the player is in the mine (its nearest step first).
         if has_below && ctx.memory.mine.as_ref().is_some_and(|m| m.sealed) {
-            go_stairs(ctx, 2).await?;
+            go_stairs(ctx, 3).await?;
             unseal(ctx).await?;
         }
         go_stairs(ctx, 0).await
