@@ -694,6 +694,10 @@ pub async fn place_at(ctx: &mut Ctx, item: &str, cell: [i32; 3], from: Option<[i
                 Err(e) if e.fatal() => return Err(e),
                 _ => {}
             }
+            // Not got there (a chest tried from 5 off, no face seen): up to the cell by the ordinary way.
+            if dist2(ctx.feet(), cell) > 4 * 4 {
+                reach(ctx, cell).await?;
+            }
         }
         None => reach(ctx, cell).await?,
     }
