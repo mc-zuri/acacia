@@ -154,6 +154,8 @@ pub struct Ctx {
     pub foraging: bool,
     /// Torches set down in tunnels.
     pub torches: Vec<[i32; 3]>,
+    /// No torch is made before this tick (the server refused the craft: tried every dig, 64 times).
+    pub torch_retry_at: u64,
     /// What is being gathered for stock (`#logs`): not taken out of the storage it is meant to fill.
     pub gathering: Option<String>,
     /// Fights begun with each mob, and its health when the first began.
@@ -254,6 +256,7 @@ impl Ctx {
             left_alone: HashMap::new(),
             foraging: false,
             torches: Vec::new(),
+            torch_retry_at: 0,
             gathering: None,
             fight_starts: HashMap::new(),
             last_status: 0,

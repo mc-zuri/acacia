@@ -178,12 +178,16 @@ pub async fn light_tunnel(ctx: &mut Ctx) -> SkillResult {
         return Ok(());
     }
     if count(&ctx.bot, "minecraft:torch") == 0 {
-        if count(&ctx.bot, "minecraft:coal") + count(&ctx.bot, "minecraft:charcoal") == 0 {
+        if count(&ctx.bot, "minecraft:coal") + count(&ctx.bot, "minecraft:charcoal") == 0 || ctx.tick() < ctx.torch_retry_at {
             return Ok(());
         }
         match planner::obtain(ctx, "minecraft:torch", 8).await {
             Err(e) if e.fatal() => return Err(e),
-            Err(_) => return Ok(()),
+            Err(e) => {
+                ctx.torch_retry_at = ctx.tick() + 6000;
+                ctx.say(&format!("no torches for now: {e}"));
+                return Ok(());
+            }
             Ok(()) => {}
         }
     }
