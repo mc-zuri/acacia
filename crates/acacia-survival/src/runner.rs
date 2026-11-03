@@ -69,6 +69,7 @@ impl Run {
             if ctx.stuck.is_some() {
                 unstick(ctx).await;
             }
+            let _ = skills::reclaim_ui(ctx).await;
             // Out of food and getting hungry (the food went at a death): more hunted first, whatever the
             // milestone; with none the player cannot heal, and walls up to heal for nothing.
             if ctx.dimension() == crate::nether::OVERWORLD

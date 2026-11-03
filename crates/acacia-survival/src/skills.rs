@@ -175,7 +175,29 @@ pub async fn mine_for(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&
         ctx.doing = format!("mine {} at {} {} {} ({gained}/{n})", short(&block), target[0], target[1], target[2]);
         make_room(ctx).await?;
         let before = count(&ctx.bot, &drop);
-        match dig(ctx, target).await {
+        // The tool that drops it in hand, by name ("mined iron_ore, no raw_iron (held wooden_pickaxe)": what
+        // the general tool choice held was not one the ore takes).
+        if source.tier > knowledge::HAND {
+            reclaim_ui(ctx).await?;
+        }
+        let tool = if source.tier > knowledge::HAND && !source.tool.is_empty() {
+            planner::owned_all(&ctx.bot)
+                .into_iter()
+                .filter_map(|(n, _)| knowledge::tool(&n).filter(|(k, t)| *k == source.tool && *t >= source.tier).map(|(_, t)| (t, n)))
+                .max()
+                .map(|(_, n)| n)
+        } else {
+            None
+        };
+        let dug = match &tool {
+            Some(name) => match hold(ctx, name).await {
+                Ok(()) => dig_held(ctx, target).await,
+                Err(e) if e.fatal() => Err(e),
+                Err(_) => dig(ctx, target).await,
+            },
+            None => dig(ctx, target).await,
+        };
+        match dug {
             Ok(()) => {
                 collect(ctx, target).await?;
                 let now = count(&ctx.bot, &drop);
@@ -228,6 +250,27 @@ pub async fn mine_for(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&
         }
     }
     Ok(())
+}
+
+/// [`dig`] with what is held now (the right tool chosen and held by the caller).
+pub async fn dig_held(ctx: &mut Ctx, target: [i32; 3]) -> SkillResult {
+    let eye = ctx.bot.eye_position();
+    let d2 = (eye[0] - target[0] as f32 - 0.5).powi(2) + (eye[1] - target[1] as f32 - 0.5).powi(2) + (eye[2] - target[2] as f32 - 0.5).powi(2);
+    if d2 > 16.0 || !FACES.iter().any(|f| ctx.bot.sees_face(target, *f)) {
+        let held = ctx.bot.state().item_name(ctx.bot.state().held_item()).map(str::to_owned);
+        ctx.walk(Goal::Near(target, 2.0)).await?;
+        // The walk may have dug its way with another tool in hand: the chosen one back.
+        if let Some(name) = held {
+            let _ = hold(ctx, &name).await;
+        }
+    }
+    match crate::ctx::bounded(ctx.bot.break_block(target)).await {
+        Err(acacia_bot::ActionError::NotVisible(_)) => dig(ctx, target).await,
+        r => {
+            r?;
+            ctx.alive()
+        }
+    }
 }
 
 /// Walks to a block and breaks it with the best tool.
@@ -1705,4 +1748,25 @@ pub async fn to_land(ctx: &mut Ctx) -> SkillResult {
         Err(e) if e.fatal() => Err(e),
         _ => Ok(()),
     }
+}
+
+/// Things left in the screen's slots (the cursor, a crafting grid's cells: a craft whose call never came
+/// back) put back in the bag. They count as owned there but cannot be held: a stone pickaxe on the cursor
+/// had the iron mined with a wooden one, and nothing dropped.
+pub async fn reclaim_ui(ctx: &mut Ctx) -> SkillResult {
+    let stuck = ctx.bot.state().inventory.ui.iter().any(|s| !s.is_empty());
+    if !stuck {
+        return Ok(());
+    }
+    let cursor = ctx.bot.state().inventory.ui.first().is_some_and(|s| !s.is_empty());
+    if cursor
+        && let Some(free) = ctx.bot.state().inventory.main.iter().position(|s| s.is_empty())
+    {
+        let _ = crate::ctx::bounded(ctx.bot.click_slot(acacia_bot::items::SlotRef::Main(free as u8), acacia_bot::items::Click::Left)).await;
+    }
+    let _ = crate::ctx::bounded(ctx.bot.take_back_ui()).await;
+    let left = ctx.bot.state().inventory.ui.iter().filter(|s| !s.is_empty()).count();
+    let tick = ctx.tick();
+    ctx.log.collapsed(tick, "reclaim", &format!("screen slots put back in the bag ({left} left)"));
+    Ok(())
 }
