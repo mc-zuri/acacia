@@ -701,6 +701,14 @@ pub async fn place_at(ctx: &mut Ctx, item: &str, cell: [i32; 3], from: Option<[i
         }
         None => reach(ctx, cell).await?,
     }
+    // Nothing under it (the floor's cell gone): the floor put back first, a chest set on nothing failed
+    // five times over ("no face seen").
+    let under = [cell[0], cell[1] - 1, cell[2]];
+    if !solid(ctx, under) {
+        if let Some(block) = house_block(ctx) {
+            let _ = put_block(ctx, under, &block).await;
+        }
+    }
     hold(ctx, &item).await?;
     // A bed only on the floor (it points the way the player looks); the rest on the floor, else on the
     // wall behind (a chest's upper half: the one under it would open, not take it).
