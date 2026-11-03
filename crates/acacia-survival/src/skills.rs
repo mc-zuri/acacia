@@ -136,8 +136,22 @@ pub fn in_a_cave(ctx: &Ctx, p: [i32; 3]) -> bool {
     open > 30
 }
 
+/// A block by a witch (within twenty of one in sight): not gone for in poor gear (a tree by one, its
+/// potions killed it as it chopped).
+fn by_a_witch(ctx: &Ctx, witches: &[[f32; 3]], p: [i32; 3]) -> bool {
+    witches.iter().any(|w| (w[0] - p[0] as f32).powi(2) + (w[2] - p[2] as f32).powi(2) < 20.0 * 20.0)
+}
+
 fn candidates(ctx: &Ctx, pred: fn(&str) -> bool) -> Vec<[i32; 3]> {
     let feet = ctx.feet();
+    let witches: Vec<[f32; 3]> = if ctx.armored() {
+        Vec::new()
+    } else {
+        ctx.bot.state().entities.iter().filter(|e| short(&e.kind) == "witch").map(|e| {
+            let f = e.feet();
+            [f.x, f.y, f.z]
+        }).collect()
+    };
     // The index as it stood when the chunk was read; a block dug since (by the player, a creeper) is
     // looked at as it is now, where its chunk is in view.
     let indexed: Vec<[i32; 3]> = ctx
@@ -146,7 +160,7 @@ fn candidates(ctx: &Ctx, pred: fn(&str) -> bool) -> Vec<[i32; 3]> {
         .into_iter()
         .map(|(p, _)| p)
         .take(64)
-        .filter(|p| ctx.bot.block_name(*p).is_none_or(pred) && !under_water(ctx, *p) && !in_a_cave(ctx, *p))
+        .filter(|p| ctx.bot.block_name(*p).is_none_or(pred) && !under_water(ctx, *p) && !in_a_cave(ctx, *p) && !by_a_witch(ctx, &witches, *p))
         .collect();
     if !indexed.is_empty() {
         return indexed;
@@ -156,7 +170,7 @@ fn candidates(ctx: &Ctx, pred: fn(&str) -> bool) -> Vec<[i32; 3]> {
         for dy in -LOCAL_RANGE / 2..=LOCAL_RANGE / 2 {
             for dz in -LOCAL_RANGE..=LOCAL_RANGE {
                 let p = [feet[0] + dx, feet[1] + dy, feet[2] + dz];
-                if ctx.bot.block_name(p).is_some_and(pred) && !ctx.avoided(p) && !under_water(ctx, p) && !in_a_cave(ctx, p) {
+                if ctx.bot.block_name(p).is_some_and(pred) && !ctx.avoided(p) && !under_water(ctx, p) && !in_a_cave(ctx, p) && !by_a_witch(ctx, &witches, p) {
                     out.push(p);
                 }
             }
