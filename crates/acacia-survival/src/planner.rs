@@ -67,7 +67,7 @@ pub fn count_tag(bot: &Bot, tag: &str) -> u32 {
     state
         .inventory
         .iter()
-        .filter(|(_, _, s)| !s.is_empty())
+        .filter(|(w, _, s)| *w != SCREEN_WINDOW && !s.is_empty())
         .filter(|(_, _, s)| state.item_name(s).is_some_and(|n| tag_accepts(&ingredient, tag, n)))
         .map(|(_, _, s)| u32::from(s.count))
         .sum()
@@ -106,6 +106,21 @@ type Boxed<'a> = Pin<Box<dyn Future<Output = SkillResult> + 'a>>;
 /// Gets the player `n` of an item, in whatever way it can.
 pub fn obtain<'a>(ctx: &'a mut Ctx, item: &'a str, n: u32) -> Boxed<'a> {
     Box::pin(obtain_need(ctx, Need::Item(id(item)), n, 0))
+}
+
+/// Gets the player `n` of an item, or of any item of a `#tag` (`#logs`).
+pub fn obtain_what<'a>(ctx: &'a mut Ctx, what: &'a str, n: u32) -> Boxed<'a> {
+    let need = match what.strip_prefix('#') {
+        Some(tag) => Need::Tag(id(tag)),
+        None => Need::Item(id(what)),
+    };
+    Box::pin(obtain_need(ctx, need, n, 0))
+}
+
+/// Whether a name (`minecraft:oak_log`) is of a tag (`minecraft:logs`), by the recipe tables or the
+/// known fallbacks.
+pub fn of_tag(tag: &str, name: &str) -> bool {
+    tag_accepts(&Ingredient::Tag { tag: tag.to_owned(), count: 1 }, tag, name)
 }
 
 /// Gets the player `n` planks of any wood.

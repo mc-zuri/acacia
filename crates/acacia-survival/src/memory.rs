@@ -24,6 +24,51 @@ pub struct Search {
     pub leg: u32,
 }
 
+/// A chest of the storage room (a double chest, by one of its halves) and what it held when last opened.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Chest {
+    pub at: [i32; 3],
+    /// What it is for (`wood`, `stone`, `ores`, `food`, `drops`, `gear`, `misc`).
+    pub role: String,
+    pub contents: Vec<(String, u32)>,
+    /// Its slots, 54 for a double chest; how many were taken when last opened.
+    #[serde(default)]
+    pub slots_used: u32,
+}
+
+/// The home base: a house in a row of rooms (living, storage, enchanting) from `origin`, the lowest
+/// north-west corner of its floor, along +x; and what stands in and round it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Base {
+    pub origin: [i32; 3],
+    /// Rooms finished.
+    #[serde(default)]
+    pub built: Vec<String>,
+    #[serde(default)]
+    pub chests: Vec<Chest>,
+    #[serde(default)]
+    pub bed: Option<[i32; 3]>,
+    #[serde(default)]
+    pub table: Option<[i32; 3]>,
+    #[serde(default)]
+    pub furnace: Option<[i32; 3]>,
+    /// The wheat field's water, at its middle.
+    #[serde(default)]
+    pub farm: Option<[i32; 3]>,
+    /// The animal pen's middle.
+    #[serde(default)]
+    pub pen: Option<[i32; 3]>,
+    /// Sugar cane planted.
+    #[serde(default)]
+    pub cane: Vec<[i32; 3]>,
+}
+
+impl Base {
+    pub fn has(&self, room: &str) -> bool {
+        self.built.iter().any(|r| r == room)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Memory {
     /// Where the player respawns (its bed, else the world spawn it first stood on).
@@ -53,6 +98,9 @@ pub struct Memory {
     /// without one.
     #[serde(default)]
     pub no_shield: bool,
+    /// The home base: its house, storage, farms.
+    #[serde(default)]
+    pub base: Option<Base>,
     pub deaths: Vec<Death>,
     /// Milestones reached, in order.
     pub reached: Vec<String>,

@@ -8,13 +8,17 @@ use acacia_bot::pathfind::Goal;
 use crate::ctx::{Ctx, SkillError, dimension_name};
 use crate::knowledge::{is_hostile, short};
 use crate::memory::Death;
-use crate::milestones::{MILESTONES, stock};
+use crate::milestones::{MILESTONES, Milestone, Phase, stock};
 use crate::skills;
 
 /// Failures in a row of one milestone before play stops.
 pub const MAX_FAILURES: u32 = 5;
 /// Deaths in a row (no milestone between) before play stops.
 pub const MAX_DEATHS: u32 = 12;
+/// How often stock is checked against the phases' low marks.
+const UPKEEP_EVERY: u64 = 2400;
+/// How long an optional phase that failed is put off.
+const DEFER_TICKS: u64 = 6000;
 /// Drops lie this long (ticks) before they despawn.
 const DROP_LIFETIME: u64 = 6000;
 
@@ -41,13 +45,24 @@ impl Run {
         Self { until: until.to_owned(), max_ticks, milestone_ticks: Vec::new(), deaths: 0 }
     }
 
+    /// A phase reached: its line, and its time kept with the milestones'.
+    fn mark(&mut self, ctx: &mut Ctx, key: &str, start_tick: u64, started: Instant) {
+        let ticks = ctx.tick() - start_tick;
+        let wall = started.elapsed().as_secs_f64();
+        self.milestone_ticks.push((key.to_owned(), ticks, wall));
+        ctx.progress.progressed(ctx.tick());
+        ctx.say(&format!("phase {key} reached ({ticks} ticks, {wall:.0} s wall)"));
+    }
+
     pub async fn play(&mut self, ctx: &mut Ctx, memory_path: &std::path::Path) -> Outcome {
         let started = Instant::now();
         let start_tick = ctx.tick();
-        let mut failures: std::collections::HashMap<&str, u32> = Default::default();
+        let mut failures: std::collections::HashMap<String, u32> = Default::default();
+        let mut deferred: std::collections::HashMap<String, u64> = Default::default();
+        let mut upkeep_at = 0u64;
         let mut deaths_in_a_row = 0;
         let mut marks_at_death = 0;
-        let mut working_on = "";
+        let mut working_on = String::new();
         let (mut last_tick, mut still) = (u64::MAX, 0u32);
         let mut bed_retry_at = 0u64;
         loop {
@@ -132,13 +147,37 @@ impl Run {
                 }
                 continue;
             }
-            // Milestones reached from what the player has.
-            let mut next = None;
+            // Phases and milestones reached from what the player has; then the next to work on: an optional
+            // phase that can be had now (of the milestones up to the current one), else the current
+            // milestone's next phase.
+            let mut next: Option<(&'static Milestone, &'static Phase)> = None;
+            let mut optional: Option<(&'static Milestone, &'static Phase)> = None;
             for m in &MILESTONES {
-                if ctx.memory.reached(m.id) {
-                    continue;
+                let milestone_reached = ctx.memory.reached(m.id);
+                let mut pending = false;
+                for p in m.phases {
+                    let key = p.key(m);
+                    if ctx.memory.reached(&key) || (milestone_reached && !p.optional) {
+                        continue;
+                    }
+                    if (p.done)(ctx) {
+                        ctx.memory.reached.push(key.clone());
+                        self.mark(ctx, &key, start_tick, started);
+                        deaths_in_a_row = 0;
+                        ctx.memory.save(memory_path);
+                        continue;
+                    }
+                    if p.optional {
+                        if optional.is_none() && (p.available)(ctx) && deferred.get(key.as_str()).is_none_or(|t| ctx.tick() >= *t) {
+                            optional = Some((m, p));
+                        }
+                        continue;
+                    }
+                    pending = true;
+                    next = Some((m, p));
+                    break;
                 }
-                if (m.done)(ctx) {
+                if !milestone_reached && !pending {
                     ctx.memory.reached.push(m.id.to_owned());
                     let ticks = ctx.tick() - start_tick;
                     let wall = started.elapsed().as_secs_f64();
@@ -148,21 +187,44 @@ impl Run {
                     let line = format!("milestone {} reached ({ticks} ticks, {wall:.0} s wall) stock: {}", m.id, stock(ctx));
                     ctx.say(&line);
                     ctx.memory.save(memory_path);
-                    continue;
                 }
-                next = Some(m);
-                break;
+                if next.is_some() {
+                    break;
+                }
             }
             if ctx.memory.reached(&self.until) {
                 return Outcome::Reached;
             }
-            let Some(m) = next else { return Outcome::Reached };
-            if working_on != m.id {
-                working_on = m.id;
-                ctx.say(&format!("milestone {}: start ({})", m.id, m.title));
+            // Stock fallen under a reached phase's low mark: fetched up to its high mark first, one a round.
+            if ctx.tick() >= upkeep_at && ctx.dimension() == crate::nether::OVERWORLD && !ctx.is_night() && ctx.alive().is_ok() {
+                upkeep_at = ctx.tick() + UPKEEP_EVERY;
+                if let Some((what, have, high)) = crate::milestones::shortfalls(ctx).into_iter().next() {
+                    ctx.say(&format!("restock {} {have} → {high}", what.trim_start_matches('#')));
+                    let stored = crate::storage::stored(ctx, what);
+                    match crate::planner::obtain_what(ctx, what, high.saturating_sub(stored)).await {
+                        Err(SkillError::Disconnected) => return Outcome::Disconnected,
+                        Err(SkillError::Stuck(_)) => unstick(ctx).await,
+                        Err(e) => {
+                            ctx.note_error(&e);
+                            ctx.say(&format!("restock {} failed: {e}", what.trim_start_matches('#')));
+                        }
+                        Ok(()) => {}
+                    }
+                    continue;
+                }
+            }
+            let (m, p, is_optional) = match (optional, next) {
+                (Some((m, p)), _) => (m, p, true),
+                (None, Some((m, p))) => (m, p, false),
+                (None, None) => return Outcome::Reached,
+            };
+            let key = p.key(m);
+            if working_on != key {
+                working_on = key.clone();
+                ctx.say(&format!("{key}: start ({})", p.title));
             }
             let t0 = ctx.tick();
-            match (m.work)(ctx).await {
+            match (p.work)(ctx).await {
                 Ok(()) => {}
                 Err(SkillError::Died) => {}
                 Err(SkillError::Interrupted("night")) => match skills::shelter(ctx).await {
@@ -187,14 +249,20 @@ impl Run {
                         unstick(ctx).await;
                     }
                     ctx.note_error(&e);
-                    let n = failures.entry(m.id).or_insert(0);
+                    if is_optional {
+                        // An optional phase that failed is put off, the next one gone on with.
+                        ctx.say(&format!("{key} put off: {e}"));
+                        deferred.insert(key.clone(), ctx.tick() + DEFER_TICKS);
+                        continue;
+                    }
+                    let n = failures.entry(key.clone()).or_insert(0);
                     *n += 1;
                     ctx.say(&format!("milestone {} failed ({n}): {e}", m.id));
                     if *n >= MAX_FAILURES {
                         let body = ctx.report_body();
                         let tick = ctx.tick();
-                        ctx.log.report(tick, "failed", &format!("milestone {} failed {n} times; last: {e}", m.id), body);
-                        return Outcome::Failed(format!("{}: {e}", m.id));
+                        ctx.log.report(tick, "failed", &format!("milestone {key} failed {n} times; last: {e}"), body);
+                        return Outcome::Failed(format!("{key}: {e}"));
                     }
                     // A quick failure waits before the next try (the world may change: day, mobs, drops).
                     if ctx.tick() - t0 < 600 {
