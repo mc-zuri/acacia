@@ -191,7 +191,10 @@ impl Brawl {
             release(ctx);
             return Ok(false);
         }
-        if !ctx.shield_in_hand() {
+        // A creeper among others: walled in as without a shield, the shield or not (no shield fight against a
+        // creeper in a crowd survived: six rounds of trials, iron armor too; walled in, 0 hits on 11 of 12).
+        let creeper_in_crowd = foes.iter().any(|f| f.kind == "creeper" && f.dist < 16.0) && foes.iter().filter(|f| f.dist < 16.0).count() >= 2;
+        if !ctx.shield_in_hand() || creeper_in_crowd {
             self.shielded = false;
             return self.tick_bare(ctx, &foes).await;
         }
