@@ -95,7 +95,8 @@ pub fn air(ctx: &Ctx, p: [i32; 3]) -> bool {
 /// A block at a lake's or the sea's bottom (water in the three over it): no way down to it but a swim, and
 /// the walks to it get no nearer for good.
 fn under_water(ctx: &Ctx, p: [i32; 3]) -> bool {
-    (1..=3).any(|d| ctx.bot.block_name([p[0], p[1] + d, p[2]]).is_some_and(|b| b.contains("water")))
+    // A dozen up: a lake's bed lies eight and more under its top, and the player swam over it drowning.
+    (1..=12).any(|d| ctx.bot.block_name([p[0], p[1] + d, p[2]]).is_some_and(|b| b.contains("water")))
 }
 
 fn candidates(ctx: &Ctx, pred: fn(&str) -> bool) -> Vec<[i32; 3]> {
@@ -563,6 +564,10 @@ pub async fn pillar_up(ctx: &mut Ctx, to_y: i32) -> SkillResult {
 /// Digs straight down to a height: the block under the feet broken, a fall, again; a liquid under
 /// it moves the shaft over one block.
 pub async fn dig_down(ctx: &mut Ctx, to_y: i32) -> SkillResult {
+    // Not from in the water: the shaft fills, and the player swims up out of it for good.
+    if ctx.in_water() {
+        return Err(SkillError::NoPath("in the water: no shaft down from here".into()));
+    }
     let mut shifts = 0;
     let mut stuck = 0;
     while ctx.feet()[1] > to_y {
