@@ -79,10 +79,12 @@ pub struct Mine {
     pub sealed: bool,
 }
 
-/// The two cells that open the staircase on the surface: over its first step, at the ground's height.
-fn mouth(m: &Mine) -> Option<[[i32; 3]; 2]> {
+/// The two cells that shut the staircase from the surface: the first step's own cell, and the top of the
+/// second (what is left open above them leads nowhere). Both are seen and reached from the second step.
+pub fn mouth(m: &Mine) -> Option<[[i32; 3]; 2]> {
     let s1 = *m.stairs.get(1)?;
-    Some([up(s1, 1), up(s1, 2)])
+    let s2 = *m.stairs.get(2)?;
+    Some([s1, up(s2, 2)])
 }
 
 /// The staircase shut behind the player (standing a step or two below its mouth).
@@ -93,8 +95,14 @@ async fn seal(ctx: &mut Ctx) -> SkillResult {
     }
     for c in cells {
         if !skills::solid(ctx, c) {
-            let _ = skills::fill(ctx, c).await;
+            if let Err(e) = skills::fill(ctx, c).await {
+                tracing::debug!(?c, %e, "mouth cell not filled");
+            }
         }
+    }
+    if !cells.iter().all(|c| skills::solid(ctx, *c)) {
+        let tick = ctx.tick();
+        ctx.log.collapsed(tick, "mine not sealed", "mine: the staircase could not be shut behind");
     }
     if cells.iter().all(|c| skills::solid(ctx, *c)) {
         if let Some(m) = ctx.memory.mine.as_mut() {
@@ -418,7 +426,10 @@ async fn descend(ctx: &mut Ctx, y: i32, source: &MineSource, tally: &mut Tally) 
     };
     // Down what is dug, a torch set where a stretch of it is dark.
     let target = stairs.iter().copied().find(|s| s[1] <= y).unwrap_or(*stairs.last().expect("an entrance"));
-    for (i, s) in stairs.iter().copied().enumerate().take_while(|(_, s)| *s != target) {
+    // From where the player is on (or off) the staircase: not up to its top again.
+    let here = ctx.feet()[1];
+    let from = stairs.iter().position(|s| s[1] <= here).unwrap_or(0);
+    for (i, s) in stairs.iter().copied().enumerate().skip(from).take_while(|(_, s)| *s != target) {
         if ctx.memory.mine.as_ref().is_some_and(|m| !lit(m, s)) && skills::count_torches(ctx) > 0 {
             go(ctx, s).await?;
             light_tunnel(ctx).await?;
