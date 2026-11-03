@@ -914,8 +914,10 @@ async fn sleep_night(ctx: &mut Ctx, bed: &str) -> SkillResult {
         return Err(SkillError::Failed(format!("sleep: {e}")));
     }
     ctx.say(&format!("night: asleep in a bed at {} {} {}", at[0], at[1], at[2]));
+    // Until the morning (the skipped night puts the time back to the day's start): asleep at dusk, the
+    // night proper had not begun, and the wait for it ended at once.
     let mut waited = 0;
-    while ctx.is_night() && waited < 12_000 {
+    while ctx.time_of_day() >= 12_000 && waited < 12_000 {
         ctx.wait(20).await?;
         waited += 20;
     }
