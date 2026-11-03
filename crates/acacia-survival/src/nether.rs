@@ -896,9 +896,26 @@ pub async fn search_leg(ctx: &mut Ctx, what: &str, found: impl Fn(&Ctx) -> bool)
     if leg == 0 {
         ctx.say(&format!("{what} search: a spiral round {} {}", start[0], start[2]));
     }
-    match ctx.walk(Goal::XZ(gx, gz)).await {
-        Err(e) if e.fatal() => return Err(e),
-        _ => {}
+    // In hops of 48 (a path searched for hundreds of blocks at once over rough ground cost the bot a
+    // quarter of a second a tick), until it is found, the leg's end is reached, or a hop gets nowhere.
+    loop {
+        let here = ctx.feet();
+        let (dx, dz) = ((gx - here[0]) as f32, (gz - here[2]) as f32);
+        let left = dx.hypot(dz);
+        if left < 8.0 || found(ctx) {
+            break;
+        }
+        let step = left.min(48.0);
+        let (hx, hz) = (here[0] + (dx / left * step) as i32, here[2] + (dz / left * step) as i32);
+        let mut opts = crate::ctx::walk_opts();
+        opts.give_up_ticks = Some(600);
+        match ctx.walk_with(Goal::XZ(hx, hz), opts).await {
+            Err(e) if e.fatal() => return Err(e),
+            _ => {}
+        }
+        if crate::scan::dist2(ctx.feet(), here) < 4 * 4 {
+            break;
+        }
     }
     if leg % 8 == 7 && !found(ctx) {
         return Err(SkillError::Interrupted("searching"));
