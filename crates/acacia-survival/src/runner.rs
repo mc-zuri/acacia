@@ -412,6 +412,11 @@ async fn recover(ctx: &mut Ctx) -> bool {
     if ctx.dimension() == crate::nether::OVERWORLD && (ctx.is_night() || threatened) && !crate::base::inside(ctx) {
         // Up out of their reach on a pillar (zombies killed it in a hole as it dug, seven times in a
         // night); a hole only when there are no blocks to pillar with.
+        // Up by day once they are gone, or a while into the morning anyway (a mob that does not burn,
+        // in the shade of a swamp, stood by the hole for a whole day).
+        let done = |ctx: &Ctx| {
+            !ctx.is_night() && ((1500..12_000).contains(&ctx.time_of_day()) || !ctx.bot.state().entities.iter().any(|e| is_hostile(&e.kind) && e.distance_sq(&ctx.me()) < 12.0 * 12.0))
+        };
         let top = ctx.feet()[1] + 4;
         // A house near: run into it and shut the door (it respawns with an empty bag, nothing to pillar
         // with, and a hole dug by hand among the zombies was its grave).
