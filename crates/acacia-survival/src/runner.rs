@@ -61,6 +61,11 @@ impl Run {
         let mut deferred: std::collections::HashMap<String, u64> = Default::default();
         let mut upkeep_at = 0u64;
         let mut deposit_due = false;
+        // A test of the recovery: the player killed every so many ticks (`ACACIA_SURVIVAL_CHAOS=<ticks>`).
+        let chaos: Option<u64> = std::env::var("ACACIA_SURVIVAL_CHAOS").ok().and_then(|v| v.parse().ok()).filter(|t| *t > 0);
+        let mut chaos_at = chaos.map_or(u64::MAX, |t| ctx.tick() + t);
+        // Kept phases lost and being had again.
+        let mut reopened: Vec<String> = Vec::new();
         let (mut harvest_at, mut breed_at) = (0u64, 0u64);
         if ctx.memory.spawn.is_none() && ctx.dimension() == crate::nether::OVERWORLD {
             ctx.memory.spawn = Some(ctx.feet());
@@ -115,6 +120,15 @@ impl Run {
                 ctx.say(&format!("out of ticks ({})", self.max_ticks));
                 return Outcome::OutOfTicks;
             }
+            if let Some(every) = chaos
+                && ctx.tick() >= chaos_at
+                && ctx.alive().is_ok()
+            {
+                chaos_at = ctx.tick() + every;
+                ctx.say("chaos: killed to test the recovery");
+                ctx.bot.client().command("kill @s");
+                let _ = ctx.wait(10).await;
+            }
             if ctx.alive().is_err() {
                 self.deaths += 1;
                 // Deaths only count as in a row while nothing gets done between them.
@@ -142,14 +156,20 @@ impl Run {
                 for p in m.phases {
                     let key = p.key(m);
                     // An optional phase is a thing kept (the bed): lost, it is had again.
-                    if p.optional && ctx.memory.reached(&key) && !(p.done)(ctx) && ctx.alive().is_ok() {
+                    // So is a kept one (the gear a death took): made again, out of the storage.
+                    let lost = (p.optional || p.kept) && (ctx.memory.reached(&key) || (p.kept && milestone_reached)) && !(p.done)(ctx);
+                    if lost && ctx.alive().is_ok() && ctx.after_death.is_empty() && !reopened.contains(&key) {
                         ctx.memory.reached.retain(|r| *r != key);
+                        reopened.push(key.clone());
                         ctx.say(&format!("{key} lost: to be had again"));
                     }
-                    if ctx.memory.reached(&key) || (milestone_reached && !p.optional) {
+                    if p.kept && reopened.contains(&key) && !ctx.memory.reached(&key) {
+                        // Worked on below as the next phase, its milestone reached or not.
+                    } else if ctx.memory.reached(&key) || (milestone_reached && !p.optional) {
                         continue;
                     }
                     if (p.done)(ctx) {
+                        reopened.retain(|r| *r != key);
                         ctx.memory.reached.push(key.clone());
                         self.mark(ctx, &key, start_tick, started);
                         deposit_due = true;

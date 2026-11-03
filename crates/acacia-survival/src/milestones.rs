@@ -37,6 +37,9 @@ pub struct Phase {
     pub work: Work,
     /// Never holds the milestone up: worked on when `available`, put off a while when it fails.
     pub optional: bool,
+    /// Had again when lost (the gear a death takes): reached, it is worked on anew once its check fails,
+    /// out of what the storage keeps.
+    pub kept: bool,
     pub available: fn(&Ctx) -> bool,
     pub stock: &'static [Stock],
 }
@@ -62,7 +65,12 @@ const fn always(_: &Ctx) -> bool {
 
 /// A phase that has to be done.
 const fn phase(id: &'static str, title: &'static str, done: fn(&Ctx) -> bool, work: Work, stock: &'static [Stock]) -> Phase {
-    Phase { id, title, done, work, optional: false, available: always, stock }
+    Phase { id, title, done, work, optional: false, kept: false, available: always, stock }
+}
+
+/// A phase that has to be done, and done again when what it made is lost.
+const fn kept(id: &'static str, title: &'static str, done: fn(&Ctx) -> bool, work: Work) -> Phase {
+    Phase { id, title, done, work, optional: false, kept: true, available: always, stock: &[] }
 }
 
 /// Food points the food milestone banks.
@@ -90,7 +98,7 @@ pub static MILESTONES: [Milestone; 9] = [
         id: "stone",
         title: "stone tools, a furnace and stone in stock",
         phases: &[
-            phase("early", "stone pickaxe, sword, axe and shovel, and a furnace", stone_done, |c| Box::pin(stone(c)), &[]),
+            kept("early", "stone pickaxe, sword, axe and shovel, and a furnace", stone_done, |c| Box::pin(stone(c))),
             phase(
                 "mid",
                 "the storage room built, 2 to 4 stacks of stone and of logs in it, 2 spare stone pickaxes",
@@ -112,6 +120,7 @@ pub static MILESTONES: [Milestone; 9] = [
                 done: crate::farm::has_field,
                 work: |c| Box::pin(crate::farm::make_field(c)),
                 optional: true,
+                kept: false,
                 available: |c| base::built(c, Room::Living) && crate::farm::can_water(c) && base::near_home(c, 128),
                 stock: &[],
             },
@@ -120,13 +129,13 @@ pub static MILESTONES: [Milestone; 9] = [
     Milestone {
         id: "bed",
         title: "a bed to sleep the nights through",
-        phases: &[Phase { id: "early", title: "a bed (at home once the house stands)", done: bed_done, work: |c| Box::pin(bed(c)), optional: true, available: bed_available, stock: &[] }],
+        phases: &[Phase { id: "early", title: "a bed (at home once the house stands)", done: bed_done, work: |c| Box::pin(bed(c)), optional: true, kept: false, available: bed_available, stock: &[] }],
     },
     Milestone {
         id: "iron",
         title: "iron tools and armor, a shield, a bucket, spares",
         phases: &[
-            phase("early", "iron pickaxe and sword, full iron armor, a shield, a bucket", iron_done, |c| Box::pin(iron(c)), &[]),
+            kept("early", "iron pickaxe and sword, full iron armor, a shield, a bucket", iron_done, |c| Box::pin(iron(c))),
             phase(
                 "mid",
                 "a spare iron pickaxe, shears, 16 iron ingots, 16 coal",
@@ -140,7 +149,7 @@ pub static MILESTONES: [Milestone; 9] = [
         id: "diamonds",
         title: "a diamond pickaxe and sword",
         phases: &[
-            phase("early", "a diamond pickaxe and sword", diamonds_done, |c| Box::pin(diamonds(c)), &[]),
+            kept("early", "a diamond pickaxe and sword", diamonds_done, |c| Box::pin(diamonds(c))),
             phase(
                 "mid",
                 "for the enchanting table: 4 obsidian, 2 diamonds, 16 lapis",

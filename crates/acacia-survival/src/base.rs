@@ -495,7 +495,13 @@ async fn place_cells(ctx: &mut Ctx, cells: &[[i32; 3]], todo: u32, placed: &mut 
         };
         match put_block(ctx, p, &block).await {
             Err(e) if e.fatal() => return Err(e),
-            Err(_) => failed += 1,
+            Err(e) => {
+                failed += 1;
+                if failed <= 3 {
+                    let f = ctx.feet();
+                    ctx.say(&format!("build: {e} (from {} {} {})", f[0], f[1], f[2]));
+                }
+            }
             Ok(()) => {
                 *placed += 1;
                 ok += 1;
