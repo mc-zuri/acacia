@@ -531,13 +531,7 @@ async fn descend(ctx: &mut Ctx, y: i32, source: &MineSource, tally: &mut Tally) 
             // another side of the house (it stood at the top of the first one, at 3 hp, for 6000 ticks).
             let m = ctx.memory.mine.as_ref().expect("a mine");
             if m.levels.is_empty() && m.restarts < 4 && bottom[1] > m.stairs[0][1] - 8 {
-                let restarts = m.restarts + 1;
-                let (at, dir) = entrance_n(ctx, restarts);
-                let mut fresh = Mine { stairs: vec![at], dir, restarts, ..Default::default() };
-                fresh.dug.insert(at);
-                fresh.dug.insert(up(at, 1));
-                ctx.memory.mine = Some(fresh);
-                ctx.say(&format!("mine: begun again at {} {} {}", at[0], at[1], at[2]));
+                begin_again(ctx);
                 return Err(SkillError::Failed("the staircase was blocked near the top: begun again elsewhere".into()));
             }
             break;
@@ -705,6 +699,17 @@ async fn mine_levels(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&s
     Err(SkillError::NotFound(format!("none of it in the mine (y {y})")))
 }
 
+/// The mine given up and begun again at the next entrance by the house.
+fn begin_again(ctx: &mut Ctx) {
+    let restarts = ctx.memory.mine.as_ref().map_or(0, |m| m.restarts) + 1;
+    let (at, dir) = entrance_n(ctx, restarts);
+    let mut fresh = Mine { stairs: vec![at], dir, restarts, ..Default::default() };
+    fresh.dug.insert(at);
+    fresh.dug.insert(up(at, 1));
+    ctx.memory.mine = Some(fresh);
+    ctx.say(&format!("mine: begun again at {} {} {}", at[0], at[1], at[2]));
+}
+
 /// A cell of the mine's own filled again (gravel or sand fallen in): opened, by the same rule. Not the
 /// mouth while it is shut.
 async fn clear(ctx: &mut Ctx, feet: [i32; 3]) -> SkillResult {
@@ -722,6 +727,12 @@ async fn clear(ctx: &mut Ctx, feet: [i32; 3]) -> SkillResult {
             unsafe_reason(c, dug, true, |p| Kind::of(ctx, p))
         };
         if let Some(why) = why {
+            // The way through is shut for good (it refused the same cell 16 times, 4000 ticks): the mine is
+            // begun again elsewhere while there are sides left to try.
+            if ctx.memory.mine.as_ref().is_some_and(|m| m.restarts < 6) {
+                begin_again(ctx);
+                return Err(SkillError::Failed(format!("the mine's {c:?} filled in ({why}): begun again elsewhere")));
+            }
             return Err(SkillError::Failed(format!("unsafe: the mine's {c:?} filled in ({why})")));
         }
         hold_pickaxe(ctx, knowledge::WOOD).await?;
