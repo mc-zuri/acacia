@@ -798,6 +798,30 @@ pub async fn shut(ctx: &mut Ctx) -> SkillResult {
     Ok(())
 }
 
+/// The gaps a build left in the walls and roof of the rooms built filled, from inside (a skeleton shot
+/// the player in its house through one).
+pub async fn patch(ctx: &mut Ctx) -> SkillResult {
+    let Some(o) = origin(ctx) else { return Ok(()) };
+    let rooms: Vec<Room> = [Room::Living, Room::Storage, Room::Enchanting].into_iter().filter(|r| built(ctx, *r)).collect();
+    let door = doorway(o);
+    let mut gaps: Vec<[i32; 3]> = Vec::new();
+    for room in rooms {
+        for (p, c) in blueprint(o, room) {
+            if c == Cell::Wall && p[1] >= o[1] && !door.contains(&p) && !solid(ctx, p) {
+                gaps.push(p);
+            }
+        }
+    }
+    if gaps.is_empty() {
+        return Ok(());
+    }
+    let n = gaps.len() as u32;
+    let mut placed = 0;
+    let (done, _) = place_cells(ctx, &gaps, n, &mut placed, None).await?;
+    ctx.say(&format!("house patched: {done} of {n} gaps filled"));
+    Ok(())
+}
+
 /// The doorway opened again in the morning.
 pub async fn open_door(ctx: &mut Ctx) -> SkillResult {
     let Some(o) = origin(ctx) else { return Ok(()) };

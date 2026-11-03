@@ -1095,6 +1095,7 @@ async fn night_at_home(ctx: &mut Ctx, bed: Option<[i32; 3]>) -> SkillResult {
     // The doorway shut behind the player, and what got in fought out.
     if crate::base::inside(ctx) {
         crate::base::shut(ctx).await?;
+        crate::base::patch(ctx).await?;
     }
     for _ in 0..20 {
         let Some(mob) = crate::base::intruder(ctx) else { break };
