@@ -901,7 +901,8 @@ pub async fn station(ctx: &mut Ctx, name: &str) -> SkillResult<[i32; 3]> {
     let name = id(name);
     let feet = ctx.feet();
     let lit = format!("minecraft:lit_{}", short(&name));
-    let known = ctx.scan.nearest(feet, STATION_RANGE, |b| b == "minecraft:crafting_table" || b.ends_with("furnace"), |p| ctx.avoided(p));
+    // Not one under water (a table set down in a pond: each craft at it drowned the player).
+    let known = ctx.scan.nearest(feet, STATION_RANGE, |b| b == "minecraft:crafting_table" || b.ends_with("furnace"), |p| ctx.avoided(p) || under_water(ctx, p));
     if let Some((p, _)) = known.into_iter().find(|(_, b)| *b == name || *b == lit) {
         return Ok(p);
     }
@@ -911,7 +912,7 @@ pub async fn station(ctx: &mut Ctx, name: &str) -> SkillResult<[i32; 3]> {
     let placed = if short(&name) == "crafting_table" { &ctx.memory.tables } else { &ctx.memory.furnaces };
     let back = placed
         .iter()
-        .filter(|p| p.dimension == dimension && crate::scan::dist2(p.at, feet) <= REUSE_RANGE * REUSE_RANGE && !ctx.avoided(p.at))
+        .filter(|p| p.dimension == dimension && crate::scan::dist2(p.at, feet) <= REUSE_RANGE * REUSE_RANGE && !ctx.avoided(p.at) && !under_water(ctx, p.at))
         .filter(|p| ctx.bot.block_name(p.at).is_none_or(|b| b == name || b == lit))
         .min_by_key(|p| crate::scan::dist2(p.at, feet))
         .map(|p| p.at);
@@ -919,6 +920,10 @@ pub async fn station(ctx: &mut Ctx, name: &str) -> SkillResult<[i32; 3]> {
         return Ok(p);
     }
     planner::obtain(ctx, &name, 1).await?;
+    // Onto dry land first: a station set down in the water is one to drown at.
+    if ctx.in_water() {
+        to_land(ctx).await?;
+    }
     let p = place_near(ctx, &name).await?;
     let place = crate::memory::Place { at: p, dimension: ctx.dimension() };
     if short(&name) == "crafting_table" { ctx.memory.tables.push(place) } else { ctx.memory.furnaces.push(place) }
