@@ -101,6 +101,9 @@ pub struct Memory {
     /// without one.
     #[serde(default)]
     pub no_shield: bool,
+    /// Where witches were seen (a swamp hut's): no home near them.
+    #[serde(default)]
+    pub witches: Vec<[i32; 3]>,
     /// Where the player first stood (the world's spawn).
     #[serde(default)]
     pub spawn: Option<[i32; 3]>,

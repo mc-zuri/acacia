@@ -98,6 +98,16 @@ impl Run {
             // not fought; its potions killed it at the spawn again and again.
             if ctx.dimension() == crate::nether::OVERWORLD && !ctx.armored() && ctx.alive().is_ok() {
                 let me = ctx.me();
+                // Every witch seen remembered (no home is founded near their hut).
+                let seen: Vec<[i32; 3]> = ctx.bot.state().entities.iter().filter(|e| short(&e.kind) == "witch").map(|e| {
+                    let f = e.feet();
+                    [f.x as i32, f.y as i32, f.z as i32]
+                }).collect();
+                for w in seen {
+                    if !ctx.memory.witches.iter().any(|k| crate::scan::dist2(*k, w) < 16 * 16) {
+                        ctx.memory.witches.push(w);
+                    }
+                }
                 let witch = ctx.bot.state().entities.iter().find(|e| short(&e.kind) == "witch" && e.distance_sq(&me) < 16.0 * 16.0).map(|e| e.feet());
                 if let Some(w) = witch {
                     ctx.say("a witch near: walked away from");

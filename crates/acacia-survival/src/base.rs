@@ -199,6 +199,7 @@ pub fn pick_site(ctx: &Ctx) -> Option<[i32; 3]> {
         let f = e.feet();
         [f.x as i32, f.y as i32, f.z as i32]
     }).collect();
+    witches.extend(ctx.memory.witches.iter().copied());
     witches.extend(ctx.memory.deaths.iter().filter(|d| d.cause.contains("witch") && d.dimension == crate::nether::OVERWORLD).map(|d| d.at));
     let by_witches = |x: i32, z: i32| witches.iter().any(|w| (w[0] - x).pow(2) + (w[2] - z).pow(2) < 48 * 48);
     let mut best: Option<(i64, [i32; 3])> = None;
