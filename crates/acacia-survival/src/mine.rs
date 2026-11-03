@@ -258,14 +258,23 @@ fn mine_walk() -> acacia_bot::pathfind::GotoOpts {
 
 /// Where the mine begins: by the house (west of it) when there is one, else where the player stands.
 fn entrance(ctx: &Ctx) -> ([i32; 3], Dir) {
+    entrance_n(ctx, 0)
+}
+
+/// The `n`th place round the house a staircase is begun (the first west of it; the next ones off its other
+/// sides, for when one is blocked all round near the top).
+fn entrance_n(ctx: &Ctx, n: u32) -> ([i32; 3], Dir) {
+    const AT: [(i32, i32, Dir); 5] = [(-4, 4, (-1, 0)), (-4, -10, (0, -1)), (crate::base::LENGTH + 3, 4, (1, 0)), (crate::base::LENGTH + 3, -10, (0, -1)), (8, -14, (0, -1))];
     if let Some(o) = crate::base::origin(ctx)
         && crate::base::near_home(ctx, 128)
     {
-        let (x, z) = (o[0] - 4, o[2] + 4);
+        let (dx, dz, dir) = AT[n as usize % AT.len()];
+        let (x, z) = (o[0] + dx, o[2] + dz);
         let y = (-16..=16).rev().map(|dy| o[1] + dy).find(|y| skills::solid(ctx, [x, *y - 1, z]) && !skills::solid(ctx, [x, *y, z])).unwrap_or(o[1]);
-        return ([x, y, z], (-1, 0));
+        return ([x, y, z], dir);
     }
-    (ctx.feet(), (1, 0))
+    let f = ctx.feet();
+    ([f[0] + 12 * n as i32, f[1], f[2]], (1, 0))
 }
 
 /// The best pickaxe in the bag, held: none good enough is a failure (the planner makes one).
@@ -496,6 +505,19 @@ async fn descend(ctx: &mut Ctx, y: i32, source: &MineSource, tally: &mut Tally) 
         }
         if !stepped {
             ctx.say(&format!("mine: the staircase is blocked all round at y {}", bottom[1]));
+            // Blocked so near the top, with no level yet (caves all round): given up, and begun again off
+            // another side of the house (it stood at the top of the first one, at 3 hp, for 6000 ticks).
+            let m = ctx.memory.mine.as_ref().expect("a mine");
+            if m.levels.is_empty() && m.restarts < 4 && bottom[1] > m.stairs[0][1] - 8 {
+                let restarts = m.restarts + 1;
+                let (at, dir) = entrance_n(ctx, restarts);
+                let mut fresh = Mine { stairs: vec![at], dir, restarts, ..Default::default() };
+                fresh.dug.insert(at);
+                fresh.dug.insert(up(at, 1));
+                ctx.memory.mine = Some(fresh);
+                ctx.say(&format!("mine: begun again at {} {} {}", at[0], at[1], at[2]));
+                return Err(SkillError::Failed("the staircase was blocked near the top: begun again elsewhere".into()));
+            }
             break;
         }
     }
