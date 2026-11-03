@@ -132,6 +132,8 @@ impl Run {
             // cobblestone with none, it stood 8900 ticks until a witch killed it).
             if ctx.dimension() == crate::nether::OVERWORLD
                 && ctx.memory.reached("wood/mid")
+                // By day: the wood for it is fetched outside.
+                && !ctx.is_night()
                 && !crate::planner::owned_all(&ctx.bot).iter().any(|(n, _)| short(n).ends_with("_pickaxe"))
                 && ctx.alive().is_ok()
             {
