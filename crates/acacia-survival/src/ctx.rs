@@ -713,6 +713,18 @@ impl Ctx {
 
     /// Fights a mob until it is gone, or runs when hurt badly.
     pub async fn fight(&mut self, target: u64) -> SkillResult {
+        // In the overworld with a shield: several mobs, or one that shoots or blows up, fought all together
+        // (crate::combat), the shield turned where the harm comes from.
+        if self.dimension() == 0 && !self.sheltering && self.shield_in_hand() {
+            let foes = crate::combat::foes(self);
+            let near: Vec<&crate::combat::Foe> = foes.iter().filter(|f| f.dist < 16.0).collect();
+            if near.len() >= 2 || near.iter().any(|f| matches!(f.kind.as_str(), "creeper" | "skeleton" | "stray" | "bogged" | "witch")) {
+                let tick = self.tick();
+                let kinds: Vec<&str> = near.iter().map(|f| f.kind.as_str()).collect();
+                self.log.collapsed(tick, "brawl", &format!("reflex hostiles (brawl: {})", kinds.join(", ")));
+                return Box::pin(crate::combat::brawl(self, 1200)).await;
+            }
+        }
         let kind = self.entity(target).map(|e| short(&e.kind).to_owned()).unwrap_or_default();
         let tick = self.tick();
         self.log.collapsed(tick, &format!("fight {kind}"), &format!("reflex hostiles (fight {kind})"));
@@ -854,6 +866,12 @@ impl Ctx {
             }
         }
         Ok(())
+    }
+
+    /// Whether a shield is in the off hand (where a sneak raises it).
+    pub fn shield_in_hand(&self) -> bool {
+        let state = self.bot.state();
+        state.item_name(&state.inventory.offhand).is_some_and(|n| short(n) == "shield")
     }
 
     /// A mob a fight gave up on a little while ago.
