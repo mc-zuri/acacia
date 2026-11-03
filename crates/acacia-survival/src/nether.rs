@@ -898,6 +898,7 @@ pub async fn search_leg(ctx: &mut Ctx, what: &str, found: impl Fn(&Ctx) -> bool)
     }
     // In hops of 48 (a path searched for hundreds of blocks at once over rough ground cost the bot a
     // quarter of a second a tick), until it is found, the leg's end is reached, or a hop gets nowhere.
+    let leg_start = ctx.feet();
     loop {
         let here = ctx.feet();
         let (dx, dz) = ((gx - here[0]) as f32, (gz - here[2]) as f32);
@@ -916,6 +917,16 @@ pub async fn search_leg(ctx: &mut Ctx, what: &str, found: impl Fn(&Ctx) -> bool)
         if crate::scan::dist2(ctx.feet(), here) < 4 * 4 {
             break;
         }
+    }
+    // The leg went nowhere (no way on from here): out by exploring (which tunnels, or steps out by hand),
+    // and the leg not counted, so a spot with no walk out does not use up the search in a few hundred
+    // ticks.
+    if crate::scan::dist2(ctx.feet(), leg_start) < 8 * 8 && !found(ctx) {
+        skills::explore(ctx).await?;
+        if let Some(s) = ctx.memory.searches.get_mut(what) {
+            s.leg = s.leg.saturating_sub(1);
+        }
+        return Ok(());
     }
     if leg % 8 == 7 && !found(ctx) {
         return Err(SkillError::Interrupted("searching"));
