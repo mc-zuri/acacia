@@ -64,6 +64,10 @@ impl Run {
         // A test of the recovery: the player killed every so many ticks (`ACACIA_SURVIVAL_CHAOS=<ticks>`).
         let chaos: Option<u64> = std::env::var("ACACIA_SURVIVAL_CHAOS").ok().and_then(|v| v.parse().ok()).filter(|t| *t > 0);
         let mut chaos_at = chaos.map_or(u64::MAX, |t| ctx.tick() + t);
+        // Zombies of every kind kept out of the world (`ACACIA_SURVIVAL_NO_ZOMBIES=1`): no game rule spares one
+        // kind of mob, so they are removed by command as they come.
+        let no_zombies = std::env::var("ACACIA_SURVIVAL_NO_ZOMBIES").is_ok_and(|v| v == "1");
+        let mut zombies_at = 0u64;
         // Kept phases lost and being had again.
         let mut reopened: Vec<String> = Vec::new();
         let (mut harvest_at, mut breed_at) = (0u64, 0u64);
@@ -153,6 +157,12 @@ impl Run {
             if ctx.tick() - start_tick > self.max_ticks {
                 ctx.say(&format!("out of ticks ({})", self.max_ticks));
                 return Outcome::OutOfTicks;
+            }
+            if no_zombies && ctx.tick() >= zombies_at {
+                zombies_at = ctx.tick() + 100;
+                for kind in ["zombie", "zombie_villager_v2", "zombie_villager", "husk", "drowned"] {
+                    ctx.bot.client().command(&format!("kill @e[type={kind}]"));
+                }
             }
             if let Some(every) = chaos
                 && ctx.tick() >= chaos_at
