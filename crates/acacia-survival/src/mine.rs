@@ -614,13 +614,14 @@ async fn mine_levels(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&s
     let in_mine = ctx.memory.mine.as_ref().is_some_and(|m| inside(m, ctx.feet()));
     if !in_mine {
         ctx.doing = "to the mine".into();
-        ctx.walk(Goal::Block(entrance)).await?;
+        // Beside it will do (its cell filled, the walk to it stood one off for 6400 ticks).
+        ctx.walk(Goal::Near(entrance, 1.5)).await?;
     }
     // Shut and the player not below its mouth (outside, or at the entrance it shut from): opened first.
     let below_mouth = ctx.memory.mine.as_ref().is_some_and(|m| m.stairs.get(2).is_some_and(|s2| ctx.feet()[1] <= s2[1]) && inside(m, ctx.feet()));
     if ctx.memory.mine.as_ref().is_some_and(|m| m.sealed) && !below_mouth {
-        if ctx.feet() != entrance {
-            ctx.walk(Goal::Block(entrance)).await?;
+        if crate::scan::dist2(ctx.feet(), entrance) > 2 {
+            ctx.walk(Goal::Near(entrance, 1.5)).await?;
         }
         unseal(ctx).await?;
     }
