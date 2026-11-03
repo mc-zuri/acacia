@@ -822,7 +822,9 @@ impl Ctx {
         // after eight with it unhurt, it is left alone (a drowned fought four thousand times over).
         let starts = self.fight_starts.entry(target).or_insert((0, start_health));
         starts.0 += 1;
-        if starts.0 >= 8 && start_health.zip(starts.1).is_none_or(|(now, then)| now >= then) {
+        // Never a creeper: backing off it is no fight it is hurt by, and one left alone walked into the house
+        // and blew up there.
+        if kind != "creeper" && starts.0 >= 8 && start_health.zip(starts.1).is_none_or(|(now, then)| now >= then) {
             let n = starts.0;
             self.fight_starts.remove(&target);
             self.left_alone.insert(target, self.tick() + 2400);
