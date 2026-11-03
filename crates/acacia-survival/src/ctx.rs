@@ -646,6 +646,9 @@ impl Ctx {
             .entities
             .nearest(me, |e| {
                 !self.is_left_alone(e.runtime_id)
+                    // Not one dying (its health gone, still shown a moment): a fight with it ends before it
+                    // begins, and the reflex picked it again and again.
+                    && e.health().is_none_or(|h| h > 0.0)
                     && is_hostile(&e.kind)
                     && e.distance_sq(me) < FIGHT_RANGE * FIGHT_RANGE * 2.0
                     // An enderman leaves a player be until it is looked at or hit; one that came up
@@ -666,6 +669,7 @@ impl Ctx {
                 .entities
                 .nearest(me, |e| {
                     !self.is_left_alone(e.runtime_id)
+                        && e.health().is_none_or(|h| h > 0.0)
                         && matches!(short(&e.kind), "skeleton" | "stray" | "bogged" | "pillager" | "blaze" | "wither_skeleton")
                         && e.distance_sq(me) < RANGED_RANGE * RANGED_RANGE
                 })
