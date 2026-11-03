@@ -133,6 +133,18 @@ pub struct Brawl {
     pub blows: u32,
     /// What it did last tick (for the hit lines).
     pub doing: &'static str,
+    /// Walled on three sides where it stands, open towards this yaw (the fight's front).
+    fort: Option<([i32; 3], f32)>,
+    /// A fort tried here and given up (no blocks, no room).
+    no_fort: bool,
+    /// Without a shield: dug in once for this fight.
+    dug: bool,
+    /// Without a shield: walled in where it stands (the cell), and since when none was near.
+    walled: Option<([i32; 3], u64)>,
+    /// With a shield in the walls: out once the mobs that fight up close are gone (the shooters are met
+    /// outside), and not walled in again until this tick.
+    shielded: bool,
+    box_again_at: u64,
 }
 
 impl Brawl {
@@ -147,6 +159,37 @@ impl Brawl {
         if foes.is_empty() {
             release(ctx);
             return Ok(false);
+        }
+        if !ctx.shield_in_hand() {
+            self.shielded = false;
+            return self.tick_bare(ctx, &foes).await;
+        }
+        // A crowd (three or more near, or melee mobs with a shooter behind them): walled in on four sides,
+        // struck at over the wall, the shield up the while; out for the shooters once the rest are dead.
+        let close_melee = foes.iter().filter(|f| !f.shooter() && f.dist < 16.0).count();
+        let crowd = foes.iter().filter(|f| f.dist < 16.0).count() >= 3 || (close_melee >= 1 && foes.iter().any(|f| f.shooter() && f.dist < 16.0));
+        // (`ACACIA_COMBAT_BOX`: tried, with and without a doorway; the mobs never came in reach shut out, and
+        // a creeper by the wall killed at a blow: worse than the fort.)
+        let boxing = std::env::var("ACACIA_COMBAT_BOX").is_ok();
+        if boxing && (self.walled.is_some() || (crowd && close_melee >= 1 && ctx.tick() >= self.box_again_at && self.fort.is_none())) {
+            self.shielded = true;
+            return self.tick_bare(ctx, &foes).await;
+        }
+        // Two or more: walled behind and at the sides first (they come only from the front then, where the
+        // shield keeps them off), while they are still off.
+        if self.fort.is_some_and(|(at, _)| at != ctx.feet()) {
+            self.fort = None;
+        }
+        if self.fort.is_none() && !self.no_fort && foes.iter().filter(|f| f.dist < 16.0).count() >= 2 && !foes.iter().any(|f| f.dist < 3.0) {
+            self.doing = "fort";
+            release(ctx);
+            match fort(ctx, &foes).await {
+                Ok(Some(front)) => self.fort = Some((ctx.feet(), front)),
+                Ok(None) => self.no_fort = true,
+                Err(e) if e.fatal() => return Err(e),
+                Err(_) => self.no_fort = true,
+            }
+            return Ok(true);
         }
         let me = ctx.me();
         let (mx, my, mz) = (me.x, me.y, me.z);
@@ -181,9 +224,18 @@ impl Brawl {
         let best = threats.iter().map(|(d, _)| *d).max_by(|a, b| cover(*a).total_cmp(&cover(*b)));
         let nearest = &foes[0];
         let mut m = Move { yaw: best.unwrap_or_else(|| dir(nearest)), pitch: pitch_to(nearest).clamp(-30.0, 30.0), shield: true, ..Move::default() };
+        // In the fort: the look kept to its opening (nothing comes from elsewhere), the player kept in it.
+        let fort_front = self.fort.map(|(_, front)| front);
+        if let Some(c) = foes.iter().find(|f| f.creeper() && f.dist < 6.0) {
+            m.yaw = dir(c);
+        }
+        if let Some(front) = fort_front {
+            let off = (m.yaw - front + 540.0).rem_euclid(360.0) - 180.0;
+            m.yaw = front + off.clamp(-45.0, 45.0);
+        }
         // A mob near and outside the arc: back off from it, still facing the arc (so it comes round to the
         // front).
-        let uncovered: Vec<&Foe> = foes.iter().filter(|f| !f.shooter() && f.dist < 4.5 && angle_diff(dir(f), m.yaw) > 70.0).collect();
+        let uncovered: Vec<&Foe> = if fort_front.is_some() { Vec::new() } else { foes.iter().filter(|f| !f.shooter() && f.dist < 4.5 && angle_diff(dir(f), m.yaw) > 70.0).collect() };
         if !uncovered.is_empty() {
             let (sx, sz) = uncovered.iter().fold((0.0, 0.0), |(x, z), f| (x + f.at[0] - mx, z + f.at[2] - mz));
             let n = (sx * sx + sz * sz).sqrt().max(0.01);
@@ -203,7 +255,9 @@ impl Brawl {
             self.doing = "strike";
             let (dx, dz) = (t.at[0] - mx, t.at[2] - mz);
             let n = (dx * dx + dz * dz).sqrt().max(0.01);
-            apply(ctx, Move { yaw: dir(t), pitch: pitch_to(t), shield: false, go: Some([dx / n, dz / n]), sprint: true, ..Move::default() });
+            // (Not a step out of the fort for it.)
+            let go = if fort_front.is_some() { None } else { Some([dx / n, dz / n]) };
+            apply(ctx, Move { yaw: dir(t), pitch: pitch_to(t), shield: false, go, sprint: go.is_some(), ..Move::default() });
             ctx.step().await?;
             match ctx.bot.click_entity_aimed(t.id, true) {
                 Ok(()) => {
@@ -235,6 +289,7 @@ impl Brawl {
         }
         // Nothing to strike or shoot: towards the nearest melee mob when it is off (shield up), else hold.
         if m.go.is_none()
+            && fort_front.is_none()
             && let Some(f) = melee.first()
             && f.dist > STRIKE
             && !foes.iter().any(|c| c.creeper() && c.dist < 8.0)
@@ -249,6 +304,140 @@ impl Brawl {
             }
         }
         self.doing = if m.go.is_some() { if uncovered.is_empty() { "advance" } else { "give way" } } else { "guard" };
+        apply(ctx, m);
+        ctx.step().await?;
+        Ok(true)
+    }
+
+    /// Without a shield: no fight with more than one, or with what shoots or blows up; dug in and shut over
+    /// the head until they are gone. One melee mob alone is fought.
+    async fn tick_bare(&mut self, ctx: &mut Ctx, foes: &[Foe]) -> SkillResult<bool> {
+        let near = foes.iter().filter(|f| f.dist < 10.0).count();
+        let danger = near >= 2
+            || foes.iter().any(|f| (f.creeper() && f.dist < 10.0) || (f.shooter() && f.dist < 16.0 && crate::nether::clear_shot(ctx, f.id)));
+        // Walled in: the nearest looked at, struck if it reaches over the wall (a spider); out once none has
+        // been near a while.
+        if let Some((cell, quiet_since)) = self.walled {
+            if ctx.feet() != cell {
+                self.walled = None;
+            } else {
+                let close = if self.shielded { foes.iter().any(|f| !f.shooter() && f.dist < 8.0) } else { foes.iter().any(|f| f.dist < 12.0) };
+                let quiet = if close { ctx.tick() } else { quiet_since };
+                self.walled = Some((cell, quiet));
+                if !close && ctx.tick() > quiet + if self.shielded { 40 } else { 100 } {
+                    self.box_again_at = ctx.tick() + 200;
+                    self.doing = "out of the walls";
+                    release(ctx);
+                    let f = ctx.feet();
+                    for dy in [1, 0] {
+                        let _ = crate::skills::dig(ctx, [f[0] + 1, f[1] + dy, f[2]]).await;
+                    }
+                    self.walled = None;
+                    return Ok(true);
+                }
+                let t = &foes[0];
+                let me = ctx.me();
+                let (dx, dz) = (t.at[0] - me.x, t.at[2] - me.z);
+                let n = (dx * dx + dz * dz).sqrt().max(0.01);
+                let pitch = (-(t.at[1] + 0.9 - me.y).atan2(n)).to_degrees();
+                self.doing = "walled in";
+                let strike = t.dist < STRIKE + 0.3 && ctx.tick() >= self.last_blow + GUARD;
+                // The shield up (towards an arrow on its way, else the nearest), down only for a blow.
+                let yaw = match (self.shielded, incoming_arrow(ctx)) {
+                    (true, Some([ax, az])) if !strike => yaw_to(ax, az),
+                    _ => yaw_to(dx, dz),
+                };
+                apply(ctx, Move { yaw, pitch, shield: self.shielded && !strike, ..Move::default() });
+                if strike {
+                    ctx.step().await?;
+                    if ctx.bot.click_entity_aimed(t.id, true).is_ok() {
+                        self.last_blow = ctx.tick();
+                        self.blows += 1;
+                    }
+                }
+                ctx.step().await?;
+                return Ok(true);
+            }
+        }
+        if (danger || self.shielded) && crate::skills::building_block(ctx).is_some() {
+            self.doing = "wall in";
+            release(ctx);
+            let f = ctx.feet();
+            for dy in 0..2 {
+                for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let cell = [f[0] + dx, f[1] + dy, f[2] + dz];
+                    if !crate::skills::solid(ctx, cell) {
+                        for _ in 0..2 {
+                            match crate::skills::fill(ctx, cell).await {
+                                Err(e) if e.fatal() => return Err(e),
+                                Err(_) => {}
+                                Ok(()) => break,
+                            }
+                        }
+                    }
+                }
+            }
+            // With a shield: a doorway opened towards them, so they come one at a time where the shield
+            // faces (shut all round, they never come in reach and the fight never ends).
+            if self.shielded {
+                let me = ctx.me();
+                let (mut sx, mut sz) = (0.0, 0.0);
+                for f in foes.iter().filter(|f| f.dist < 16.0 && !f.shooter()) {
+                    sx += (f.at[0] - me.x) / f.dist.max(1.0);
+                    sz += (f.at[2] - me.z) / f.dist.max(1.0);
+                }
+                let front = (yaw_to(sx, sz) / 90.0).round() * 90.0;
+                let r = front.to_radians();
+                let (fx, fz) = ((-r.sin()).round() as i32, r.cos().round() as i32);
+                for dy in [1, 0] {
+                    let _ = crate::skills::dig(ctx, [f[0] + fx, f[1] + dy, f[2] + fz]).await;
+                }
+                let tick = ctx.tick();
+                ctx.log.collapsed(tick, "walled", &format!("walled in, a doorway at yaw {front:.0}"));
+                self.fort = Some((ctx.feet(), front));
+                self.walled = None;
+                return Ok(true);
+            }
+            let tick = ctx.tick();
+            ctx.log.collapsed(tick, "walled", "walled in from the mobs (no shield)");
+            self.walled = Some((ctx.feet(), ctx.tick()));
+            return Ok(true);
+        }
+        if danger && !self.dug {
+            // No blocks to wall in with: into the ground.
+            self.dug = true;
+            self.doing = "dig in";
+            release(ctx);
+            let done = |c: &Ctx| foes_near(c, 12.0) == 0;
+            Box::pin(crate::skills::hole_until(ctx, "dug in from the mobs", done, 120)).await?;
+            return Ok(true);
+        }
+        // One alone: met, struck when its guard is over, a step back after.
+        let f = &foes[0];
+        let me = ctx.me();
+        let (dx, dz) = (f.at[0] - me.x, f.at[2] - me.z);
+        let n = (dx * dx + dz * dz).sqrt().max(0.01);
+        let pitch = (-(f.at[1] + 0.9 - me.y).atan2(n)).to_degrees();
+        let mut m = Move { yaw: yaw_to(dx, dz), pitch, ..Move::default() };
+        if f.dist < STRIKE + 0.3 && ctx.tick() >= self.last_blow + GUARD {
+            self.doing = "strike";
+            apply(ctx, Move { go: Some([dx / n, dz / n]), sprint: true, ..m });
+            ctx.step().await?;
+            if ctx.bot.click_entity_aimed(f.id, true).is_ok() {
+                self.last_blow = ctx.tick();
+                self.blows += 1;
+                self.backing = 4;
+            }
+            ctx.step().await?;
+            return Ok(true);
+        }
+        if self.backing > 0 {
+            self.backing -= 1;
+            m.go = Some([-dx / n, -dz / n]);
+        } else if f.dist > STRIKE {
+            m.go = Some([dx / n, dz / n]);
+        }
+        self.doing = "one alone";
         apply(ctx, m);
         ctx.step().await?;
         Ok(true)
@@ -503,6 +692,54 @@ impl Foe {
     }
 }
 
+/// Walls two high on the player's left, right, back and back corners, the way open towards the foes
+/// (their weighted middle): the yaw of the opening, or none when there were no blocks or no room.
+async fn fort(ctx: &mut Ctx, foes: &[Foe]) -> SkillResult<Option<f32>> {
+    if crate::skills::building_block(ctx).is_none() {
+        return Ok(None);
+    }
+    let me = ctx.me();
+    let (mut sx, mut sz) = (0.0, 0.0);
+    for f in foes.iter().filter(|f| f.dist < 16.0) {
+        let w = 1.0 / f.dist.max(1.0);
+        sx += (f.at[0] - me.x) * w;
+        sz += (f.at[2] - me.z) * w;
+    }
+    // The opening along the nearest of the four ways to them.
+    let front = yaw_to(sx, sz);
+    let snapped = (front / 90.0).round() * 90.0;
+    let r = snapped.to_radians();
+    let (fx, fz) = ((-r.sin()).round() as i32, r.cos().round() as i32);
+    let (lx, lz) = (fz, -fx);
+    let f = ctx.feet();
+    let cols = [(lx, lz), (-lx, -lz), (-fx, -fz), (-fx + lx, -fz + lz), (-fx - lx, -fz - lz)];
+    let mut placed = 0;
+    for (dx, dz) in cols {
+        for dy in 0..2 {
+            let cell = [f[0] + dx, f[1] + dy, f[2] + dz];
+            if crate::skills::solid(ctx, cell) {
+                continue;
+            }
+            for _ in 0..2 {
+                match crate::skills::fill(ctx, cell).await {
+                    Err(e) if e.fatal() => return Err(e),
+                    Err(_) => {}
+                    Ok(()) => {
+                        placed += 1;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    let walled = cols.iter().filter(|(dx, dz)| (0..2).all(|dy| crate::skills::solid(ctx, [f[0] + dx, f[1] + dy, f[2] + dz]))).count();
+    let tick = ctx.tick();
+    ctx.log.collapsed(tick, "fort", &format!("walled in on three sides ({placed} blocks, {walled} of 5 columns), open at yaw {snapped:.0}"));
+    // Left, right and back are what count (a corner left open is a mob's way in only now and then).
+    let sides = cols[..3].iter().all(|(dx, dz)| (0..2).all(|dy| crate::skills::solid(ctx, [f[0] + dx, f[1] + dy, f[2] + dz])));
+    Ok((sides || walled >= 4).then_some(snapped))
+}
+
 /// The way to back off: the wanted one, turned aside from a wall or a drop when it leads into one, and
 /// from any other mob in that way.
 fn flee_dir(ctx: &Ctx, foes: &[Foe], want: [f32; 2]) -> [f32; 2] {
@@ -588,6 +825,11 @@ pub async fn brawl(ctx: &mut Ctx, max: u64) -> SkillResult {
     Ok(())
 }
 
+/// How many hostiles are within `d`.
+pub fn foes_near(ctx: &Ctx, d: f32) -> usize {
+    foes(ctx).iter().filter(|f| f.dist < d).count()
+}
+
 /// The mobs a trial stage summons.
 pub fn trial_foes(stage: &str) -> Option<&'static [&'static str]> {
     Some(match stage {
@@ -597,6 +839,8 @@ pub fn trial_foes(stage: &str) -> Option<&'static [&'static str]> {
         "combat-spider" => &["spider"],
         "combat-witch" => &["witch"],
         "combat-pack" => &["zombie", "zombie", "zombie"],
+        "combat-early-pack" => &["zombie", "zombie", "zombie"],
+        "combat-early-group" => &["zombie", "zombie", "spider", "skeleton", "creeper"],
         "combat-group" => &["zombie", "zombie", "spider", "skeleton", "skeleton", "creeper", "witch"],
         "combat-horde" => &["zombie", "zombie", "zombie", "spider", "skeleton", "skeleton", "skeleton", "creeper", "witch"],
         _ => return None,
@@ -607,7 +851,21 @@ pub fn trial_foes(stage: &str) -> Option<&'static [&'static str]> {
 /// mobs summoned about it eleven off, and the fight until they are all dead. Passed with every mob dead,
 /// no hit taken and no blast; the line says the kills, the hits, the ticks and the health left.
 pub async fn trial(ctx: &mut Ctx, stage: &str) -> Outcome {
+    if stage == "combat-arc" {
+        return arc_trial(ctx).await;
+    }
     let Some(kinds) = trial_foes(stage) else { return Outcome::Failed(format!("no trial {stage}")) };
+    let f = ctx.feet();
+    let (x, y, z) = (f[0], f[1], f[2]);
+    if !arena(ctx).await {
+        return Outcome::Disconnected;
+    }
+    trial_fight(ctx, stage, kinds, x, y, z).await
+}
+
+/// The arena: forty across of flat stone round the player, everything else gone, day for good, the
+/// player whole. False if the connection went.
+async fn arena(ctx: &mut Ctx) -> bool {
     let f = ctx.feet();
     let (x, y, z) = (f[0], f[1], f[2]);
     let setup = [
@@ -623,12 +881,55 @@ pub async fn trial(ctx: &mut Ctx, stage: &str) -> Outcome {
     for c in setup {
         ctx.bot.client().command(&c);
         if ctx.wait(3).await.is_err() {
-            return Outcome::Disconnected;
+            return false;
         }
     }
-    if ctx.wait(20).await.is_err() {
+    ctx.wait(20).await.is_ok()
+}
+
+/// How far round from the look the shield keeps a blow off: the player held still facing one way,
+/// shield up, a husk set on it from each of a row of angles in turn, the hits from each counted.
+async fn arc_trial(ctx: &mut Ctx) -> Outcome {
+    if !arena(ctx).await {
         return Outcome::Disconnected;
     }
+    let f = ctx.feet();
+    let (x, y, z) = (f[0] as f32 + 0.5, f[1], f[2] as f32 + 0.5);
+    let mut lines = Vec::new();
+    for angle in [0.0f32, 30.0, 45.0, 60.0, 75.0, 90.0, 110.0, 135.0, 180.0] {
+        ctx.bot.client().command("kill @e[type=!player]");
+        ctx.bot.client().command("effect @s instant_health 1 10");
+        let _ = ctx.wait(10).await;
+        // The look is yaw 0 (+z); the husk comes from `angle` round from it.
+        let a = angle.to_radians();
+        let (dx, dz) = (-a.sin(), a.cos());
+        ctx.bot.client().command(&format!("tp @s {x:.1} {y} {z:.1}"));
+        ctx.bot.client().command(&format!("summon husk {:.1} {y} {:.1}", x + 4.0 * dx, z + 4.0 * dz));
+        let mut hp = ctx.bot.state().player.health;
+        let mut hits = 0;
+        for _ in 0..100 {
+            apply(ctx, Move { yaw: 0.0, pitch: 0.0, shield: true, ..Move::default() });
+            if ctx.step().await.is_err() {
+                return Outcome::Disconnected;
+            }
+            let now = ctx.bot.state().player.health;
+            if now < hp - 0.01 {
+                hits += 1;
+            }
+            hp = now;
+            if ctx.alive().is_err() {
+                return Outcome::Failed("died".into());
+            }
+        }
+        lines.push(format!("{angle:.0}: {hits}"));
+    }
+    release(ctx);
+    ctx.say(&format!("shield arc (hits in 100 ticks by the husk's angle from the look, degrees): {}", lines.join(", ")));
+    Outcome::Reached
+}
+
+/// The fight of a trial, its mobs summoned round (x, y, z).
+async fn trial_fight(ctx: &mut Ctx, stage: &str, kinds: &[&str], x: i32, y: i32, z: i32) -> Outcome {
     let n = kinds.len();
     for (i, kind) in kinds.iter().enumerate() {
         let a = std::f32::consts::TAU * i as f32 / n as f32;
@@ -649,6 +950,10 @@ pub async fn trial(ctx: &mut Ctx, stage: &str) -> Outcome {
     let mut b = Brawl::default();
     ctx.guarded_draw = true;
     let outcome = loop {
+        // The first days' trials are of staying alive (the mobs may outlast the player's hole).
+        if stage.starts_with("combat-early") && ctx.tick() > start + 2400 {
+            break Outcome::Reached;
+        }
         if ctx.tick() > start + 6000 {
             break Outcome::Failed("out of time".into());
         }
@@ -703,6 +1008,7 @@ pub async fn trial(ctx: &mut Ctx, stage: &str) -> Outcome {
     );
     ctx.say(&line);
     match outcome {
+        Outcome::Reached if stage.starts_with("combat-early") && hits <= 2 && blasts == 0 => Outcome::Reached,
         Outcome::Reached if hits == 0 && blasts == 0 && alive == 0 => Outcome::Reached,
         Outcome::Reached => Outcome::Failed(format!("{hits} hits, {blasts} blasts")),
         o => o,
@@ -729,7 +1035,7 @@ mod tests {
 
     #[test]
     fn every_trial_names_its_mobs() {
-        for s in crate::stages::STAGES.iter().filter(|s| s.id.starts_with("combat-")) {
+        for s in crate::stages::STAGES.iter().filter(|s| s.id.starts_with("combat-") && s.id != "combat-arc") {
             assert!(trial_foes(s.id).is_some(), "{}", s.id);
         }
     }

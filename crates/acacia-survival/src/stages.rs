@@ -19,7 +19,7 @@ const IRON_ARMOR: [&str; 4] = [
     "replaceitem entity @s slot.armor.feet 0 iron_boots",
 ];
 
-pub static STAGES: [Stage; 16] = [
+pub static STAGES: [Stage; 19] = [
     Stage { id: "fresh", reached: &[], kit: &[], until: "iron" },
     Stage { id: "stone", reached: &["wood"], kit: &["give @s wooden_pickaxe", "give @s wooden_axe", "give @s crafting_table", "give @s oak_log 64", "give @s oak_log 64"], until: "iron" },
     Stage {
@@ -87,6 +87,9 @@ pub static STAGES: [Stage; 16] = [
     Stage { id: "combat-pack", reached: ALL_BUT_END, kit: COMBAT_KIT, until: "end" },
     Stage { id: "combat-group", reached: ALL_BUT_END, kit: COMBAT_KIT, until: "end" },
     Stage { id: "combat-horde", reached: ALL_BUT_END, kit: COMBAT_KIT, until: "end" },
+    Stage { id: "combat-arc", reached: ALL_BUT_END, kit: COMBAT_KIT, until: "end" },
+    Stage { id: "combat-early-pack", reached: ALL_BUT_END, kit: EARLY_KIT, until: "end" },
+    Stage { id: "combat-early-group", reached: ALL_BUT_END, kit: EARLY_KIT, until: "end" },
 ];
 
 const ALL_BUT_END: &[&str] = &["wood", "stone", "food", "bed", "iron", "diamonds", "nether", "eyes"];
@@ -104,7 +107,11 @@ const COMBAT_KIT: &[&str] = &[
     "enchant @s sharpness 5",
     "give @s arrow 16",
     "give @s cooked_beef 16",
+    "give @s cobblestone 64",
 ];
+
+/// The first days' gear: a stone sword, blocks, food; no shield, no bow, no armor.
+const EARLY_KIT: &[&str] = &["clear @s", "@select 0", "replaceitem entity @s slot.hotbar 0 stone_sword", "give @s stone_pickaxe", "give @s cobblestone 64", "give @s cooked_beef 16"];
 
 /// Diamond tools, iron armor and a shield, food, blocks, a bow: what the diamonds milestone leaves.
 macro_rules! late_kit {
