@@ -312,6 +312,12 @@ impl Ctx {
     /// `Err(Interrupted)` when the night has come and the player is out under it (not sheltered,
     /// not deep underground), so the work stops for a shelter.
     pub fn night_check(&self) -> SkillResult {
+        // At dusk with a bed, wherever it is: to bed as soon as the bed may be slept in, before the night's
+        // mobs come (one near and the bed is "not safe").
+        let dusk = (12_000..12_800).contains(&self.time_of_day());
+        if !self.sheltering && self.dimension() == 0 && dusk && crate::skills::bed_item(self).is_some_and(|b| crate::skills::owns(self, &b)) {
+            return Err(SkillError::Interrupted("night"));
+        }
         if self.sheltering || self.dimension() != 0 || !self.is_night() || self.armored() {
             return Ok(());
         }

@@ -838,6 +838,13 @@ async fn sleep_night(ctx: &mut Ctx, bed: &str) -> SkillResult {
     }
     let at = place_near(ctx, bed).await?;
     ctx.doing = "sleep".into();
+    // Come at dusk: the bed takes a sleeper from 12542 of the day.
+    for _ in 0..60 {
+        if ctx.time_of_day() >= 12_560 || ctx.time_of_day() < 1_000 {
+            break;
+        }
+        ctx.wait(20).await?;
+    }
     let slept = crate::ctx::bounded(ctx.bot.sleep(at)).await;
     if let Err(e) = slept {
         let _ = dig(ctx, at).await;
