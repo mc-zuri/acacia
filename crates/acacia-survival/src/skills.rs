@@ -382,6 +382,19 @@ pub async fn hole_and_heal(ctx: &mut Ctx, until: f32) -> SkillResult {
 /// or `checks` seconds have gone; then up again on blocks. Below the ground what lies on it (the
 /// dragon's breath, its fireballs' clouds) does not reach.
 pub async fn hole_until(ctx: &mut Ctx, doing: &str, done: impl Fn(&Ctx) -> bool, checks: u32) -> SkillResult {
+    // In the End, off the middle of the island first: the dragon perches there and its breath lies
+    // over every hole near it.
+    if ctx.dimension() == 2 {
+        let f = ctx.feet();
+        if f[0] * f[0] + f[2] * f[2] < 30 * 30 {
+            let mut opts = crate::ctx::walk_opts();
+            opts.give_up_ticks = Some(300);
+            match ctx.walk_with(Goal::Away([0, f[1], 0], 35.0), opts).await {
+                Err(e) if e.fatal() => return Err(e),
+                _ => {}
+            }
+        }
+    }
     let top = ctx.feet();
     ctx.sheltering = true;
     let result = async {

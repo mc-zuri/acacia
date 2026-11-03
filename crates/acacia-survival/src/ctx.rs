@@ -642,6 +642,9 @@ impl Ctx {
                     // An enderman leaves a player be until it is looked at or hit; one that came up
                     // to the player is angry.
                     && (short(&e.kind) != "enderman" || e.distance_sq(me) < 3.0 * 3.0)
+                    // In the End under a pumpkin, none comes for the player: a blow at one that wandered
+                    // near only set them on it, and the fights drew it about under the dragon's breath.
+                    && !(short(&e.kind) == "enderman" && self.dimension() == 2)
             })
             .filter(|e| e.distance_sq(me) < (FIGHT_RANGE + 1.62).powi(2))
             .map(|e| e.runtime_id);
