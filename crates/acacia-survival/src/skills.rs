@@ -201,6 +201,11 @@ pub async fn mine_for(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&
                 failures += 1;
                 // Unreachable time after time: shut in where it stands (a cave pocket, water). Out by
                 // exploring (which tunnels where no walk goes), then on with the mining.
+                // In the water (a lake between it and the ore): onto the nearest land first, where a
+                // shaft can go down and the walks start dry.
+                if matches!(e, SkillError::NoPath(_)) && ctx.in_water() {
+                    to_land(ctx).await?;
+                }
                 if matches!(e, SkillError::NoPath(_)) && failures % 3 == 0 && failures < 8 {
                     // Far above the ore: down to its depth first, where the way to it is short (a search
                     // from the surface to ore a hundred blocks off and deep gives up).
@@ -1642,4 +1647,34 @@ pub async fn nudge(ctx: &mut Ctx) -> SkillResult<bool> {
         c.jump = false;
     }
     Ok(ctx.feet() != f)
+}
+
+/// Out of the water onto the nearest land within 12 (a cell with ground under it, feet and head dry).
+pub async fn to_land(ctx: &mut Ctx) -> SkillResult {
+    let f = ctx.feet();
+    let wet = |ctx: &Ctx, p: [i32; 3]| ctx.bot.block_name(p).is_some_and(|b| b.contains("water"));
+    let mut best: Option<([i32; 3], i32)> = None;
+    for dx in -12..=12 {
+        for dz in -12..=12 {
+            for dy in -2..=3 {
+                let p = [f[0] + dx, f[1] + dy, f[2] + dz];
+                let ground = [p[0], p[1] - 1, p[2]];
+                let head = [p[0], p[1] + 1, p[2]];
+                if solid(ctx, ground) && !wet(ctx, ground) && air(ctx, p) && air(ctx, head) {
+                    let d = dist2(p, f);
+                    if best.is_none_or(|(_, b)| d < b) {
+                        best = Some((p, d));
+                    }
+                }
+            }
+        }
+    }
+    let Some((land, _)) = best else { return Ok(()) };
+    ctx.doing = format!("out of the water to {} {} {}", land[0], land[1], land[2]);
+    let mut opts = crate::ctx::walk_opts();
+    opts.give_up_ticks = Some(400);
+    match ctx.walk_with(Goal::Block(land), opts).await {
+        Err(e) if e.fatal() => Err(e),
+        _ => Ok(()),
+    }
 }
