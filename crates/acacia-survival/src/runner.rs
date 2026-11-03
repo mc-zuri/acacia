@@ -473,6 +473,10 @@ async fn recover(ctx: &mut Ctx) -> bool {
                 opts.give_up_ticks = Some(300);
                 let _ = ctx.walk_with(Goal::Away([c[0] as i32, c[1] as i32, c[2] as i32], 24.0), opts).await;
             }
+            // (Not into the water: a swamp's spawn led it into a pond, where no hole is dug and it drowned.)
+            if ctx.in_water() {
+                let _ = skills::to_land(ctx).await;
+            }
             ctx.say("respawned among the mobs: away from them and into the ground until they are gone");
             match skills::hole_until(ctx, "dug in after a death", done, 600).await {
                 Err(SkillError::Disconnected) => return false,
