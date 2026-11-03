@@ -138,7 +138,7 @@ pub fn in_a_cave(ctx: &Ctx, p: [i32; 3]) -> bool {
 
 /// A block by a witch (within twenty of one in sight): not gone for in poor gear (a tree by one, its
 /// potions killed it as it chopped).
-fn by_a_witch(ctx: &Ctx, witches: &[[f32; 3]], p: [i32; 3]) -> bool {
+fn by_a_witch(witches: &[[f32; 3]], p: [i32; 3]) -> bool {
     witches.iter().any(|w| (w[0] - p[0] as f32).powi(2) + (w[2] - p[2] as f32).powi(2) < 20.0 * 20.0)
 }
 
@@ -160,7 +160,7 @@ fn candidates(ctx: &Ctx, pred: fn(&str) -> bool) -> Vec<[i32; 3]> {
         .into_iter()
         .map(|(p, _)| p)
         .take(64)
-        .filter(|p| ctx.bot.block_name(*p).is_none_or(pred) && !under_water(ctx, *p) && !in_a_cave(ctx, *p) && !by_a_witch(ctx, &witches, *p))
+        .filter(|p| ctx.bot.block_name(*p).is_none_or(pred) && !under_water(ctx, *p) && !in_a_cave(ctx, *p) && !by_a_witch(&witches, *p))
         .collect();
     if !indexed.is_empty() {
         return indexed;
@@ -170,7 +170,7 @@ fn candidates(ctx: &Ctx, pred: fn(&str) -> bool) -> Vec<[i32; 3]> {
         for dy in -LOCAL_RANGE / 2..=LOCAL_RANGE / 2 {
             for dz in -LOCAL_RANGE..=LOCAL_RANGE {
                 let p = [feet[0] + dx, feet[1] + dy, feet[2] + dz];
-                if ctx.bot.block_name(p).is_some_and(pred) && !ctx.avoided(p) && !under_water(ctx, p) && !in_a_cave(ctx, p) && !by_a_witch(ctx, &witches, p) {
+                if ctx.bot.block_name(p).is_some_and(pred) && !ctx.avoided(p) && !under_water(ctx, p) && !in_a_cave(ctx, p) && !by_a_witch(&witches, p) {
                     out.push(p);
                 }
             }
