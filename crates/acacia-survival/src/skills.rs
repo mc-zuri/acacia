@@ -1159,7 +1159,13 @@ pub async fn hunt(ctx: &mut Ctx, mobs: &[&str], item: &str, n: u32) -> SkillResu
                 ctx.bot
                     .state()
                     .entities
-                    .nearest(&me, |e| mobs_owned.iter().any(|m| *m == e.kind) && e.distance_sq(&me) < 80.0 * 80.0 && colour.is_none_or(|c| e.metadata.color() == c))
+                    .nearest(&me, |e| {
+                        mobs_owned.iter().any(|m| *m == e.kind)
+                            && e.distance_sq(&me) < 80.0 * 80.0
+                            && colour.is_none_or(|c| e.metadata.color() == c)
+                            // (Nor one the hunt gave up on: seen, it ended every leg at once.)
+                            && !ctx.is_left_alone(e.runtime_id)
+                    })
                     .is_some()
             };
             crate::nether::search_leg(ctx, &what, seen).await?;
