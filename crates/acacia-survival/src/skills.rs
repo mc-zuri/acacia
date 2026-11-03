@@ -900,12 +900,17 @@ async fn sleep_night(ctx: &mut Ctx, bed: &str) -> SkillResult {
     }
     let at = place_bed(ctx, bed).await?;
     ctx.doing = "sleep".into();
-    // Come at dusk: the bed takes a sleeper from 12542 of the day.
-    for _ in 0..60 {
-        if ctx.time_of_day() >= 12_560 || ctx.time_of_day() < 1_000 {
+    // Come at dusk: the bed takes a sleeper from 12542 of the day to 23459.
+    for _ in 0..120 {
+        if (12_560..23_400).contains(&ctx.time_of_day()) {
             break;
         }
         ctx.wait(20).await?;
+    }
+    if !(12_560..23_400).contains(&ctx.time_of_day()) {
+        let _ = dig(ctx, at).await;
+        let _ = collect(ctx, at).await;
+        return Err(SkillError::Failed(format!("not the time for a bed ({})", ctx.time_of_day())));
     }
     let slept = crate::ctx::bounded(ctx.bot.sleep(at)).await;
     if let Err(e) = slept {
