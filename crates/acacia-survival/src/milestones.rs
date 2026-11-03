@@ -84,7 +84,7 @@ pub static MILESTONES: [Milestone; 9] = [
         title: "logs, spare wooden tools and a crafting table",
         phases: &[
             phase("early", "10 logs", |c| logs(c) >= 10, |c| Box::pin(obtain_logs(c, 10)), &[]),
-            phase("mid", "3 wooden pickaxes, 3 wooden axes, a crafting table, 32 logs", wood_mid_done, |c| Box::pin(wood_mid(c)), &[Stock { what: "#logs", low: 16, high: 32 }]),
+            phase("mid", "a wooden sword, 3 wooden pickaxes, 3 wooden axes, a crafting table, 32 logs", wood_mid_done, |c| Box::pin(wood_mid(c)), &[Stock { what: "#logs", low: 16, high: 32 }]),
             phase(
                 "end",
                 "home founded, its living room built, a chest in it holding 2 stacks of logs",
@@ -220,11 +220,13 @@ async fn spares(ctx: &mut Ctx, kind: &str, tier: knowledge::Tier, n: u32) -> Ski
 }
 
 fn wood_mid_done(ctx: &Ctx) -> bool {
-    tools(ctx, "pickaxe", WOOD) >= 3 && tools(ctx, "axe", WOOD) >= 3 && table_at_hand(ctx) && logs(ctx) >= 32
+    tools(ctx, "sword", WOOD) >= 1 && tools(ctx, "pickaxe", WOOD) >= 3 && tools(ctx, "axe", WOOD) >= 3 && table_at_hand(ctx) && logs(ctx) >= 32
 }
 
 async fn wood_mid(ctx: &mut Ctx) -> SkillResult {
     wood(ctx).await?;
+    // A sword: the skeletons and zombies of the first days met with bare hands killed it again and again.
+    spares(ctx, "sword", WOOD, 1).await?;
     spares(ctx, "pickaxe", WOOD, 3).await?;
     spares(ctx, "axe", WOOD, 3).await?;
     obtain_logs(ctx, 32).await

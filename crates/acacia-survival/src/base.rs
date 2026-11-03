@@ -300,20 +300,33 @@ fn house_block(ctx: &Ctx) -> Option<String> {
         .or_else(|| crate::planner::owned_all(&ctx.bot).into_iter().map(|(n, _)| n).find(|n| short(n).ends_with("_planks")))
 }
 
-/// Building blocks for `n` more cells in the bag: cobblestone where it has a pickaxe, else planks.
+/// How many blocks the bag holds that a house is built of.
+fn house_blocks(ctx: &Ctx) -> u32 {
+    let preferred = ["cobblestone", "cobbled_deepslate", "stone", "dirt", "andesite", "diorite", "granite", "tuff", "deepslate", "sandstone", "mud"];
+    let named: u32 = preferred.iter().map(|b| crate::planner::count(&ctx.bot, &id(b))).sum();
+    named + crate::planner::owned_all(&ctx.bot).into_iter().filter(|(n, _)| short(n).ends_with("_planks")).map(|(_, c)| c).sum::<u32>()
+}
+
+/// Building blocks for `n` more cells in the bag (at most three stacks at a time): cobblestone where it
+/// has a pickaxe, else planks. A room run out of them half way, up on its pillar, left its whole roof.
 async fn blocks_for(ctx: &mut Ctx, n: u32) -> SkillResult {
-    if house_block(ctx).is_some() {
+    let want = n.min(3 * 64);
+    let have = house_blocks(ctx);
+    if have >= want || (have > 0 && n == 0) {
         return Ok(());
     }
-    let n = n.clamp(16, 64);
+    let more = (want - have).max(16);
     if crate::planner::best_tier(&ctx.bot, "pickaxe").is_some() {
-        match crate::planner::obtain_what(ctx, "#stone_tool_materials", n).await {
+        match crate::planner::gather(ctx, "#stone_tool_materials", more).await {
             Err(e) if e.fatal() => return Err(e),
             Err(e) => ctx.note_error(&e),
             Ok(()) => return Ok(()),
         }
     }
-    crate::planner::obtain_planks(ctx, n).await
+    if house_blocks(ctx) > 0 {
+        return Ok(());
+    }
+    crate::planner::obtain_planks(ctx, more.min(64)).await
 }
 
 /// Within reach of a cell: walked up to unless it is.
@@ -404,12 +417,26 @@ pub async fn build(ctx: &mut Ctx, room: Room) -> SkillResult {
         }
     }
     let mut walls: Vec<[i32; 3]> = cells.iter().filter(|(_, c)| *c == Cell::Wall).map(|(p, _)| *p).collect();
+    // A hole under the floor filled from its bottom up (each block on the one under it): a floor cell over
+    // a pit has no face the eye sees from in the pit.
+    let mut fill_down = Vec::new();
+    for p in walls.iter().filter(|p| p[1] == origin[1] - 1) {
+        for d in 1..=4 {
+            let q = [p[0], p[1] - d, p[2]];
+            if solid(ctx, q) {
+                break;
+            }
+            fill_down.push(q);
+        }
+    }
+    walls.extend(fill_down);
     walls.sort_by_key(|p| (p[1], p[0], p[2]));
     let total = walls.len() + 1;
     let todo = walls.iter().filter(|p| !solid(ctx, **p)).count() as u32;
     let mut placed = 0u32;
     // The floor and the two lower rows from the ground: each block clicked on the top of the one under
     // it, which the eye sees from above.
+    blocks_for(ctx, todo).await?;
     let low: Vec<[i32; 3]> = walls.iter().copied().filter(|p| p[1] <= origin[1] + 1).collect();
     let (p, f) = place_cells(ctx, &low, todo, &mut placed, None).await?;
     failed += f;
@@ -432,7 +459,8 @@ pub async fn build(ctx: &mut Ctx, room: Room) -> SkillResult {
             }
             Ok(()) => {}
         }
-        blocks_for(ctx, 4).await?;
+        // Blocks for this half of the top and the pillar, before going up.
+        blocks_for(ctx, left.len() as u32 / 2 + 6).await?;
         match skills::pillar_up(ctx, origin[1] + 2).await {
             Err(e) if e.fatal() => return Err(e),
             Err(e) => {
@@ -450,12 +478,30 @@ pub async fn build(ctx: &mut Ctx, room: Room) -> SkillResult {
             _ => {}
         }
     }
-    // What is left (the cells over the pillars): from the floor, against the roof beside them.
-    let left: Vec<[i32; 3]> = high.iter().copied().filter(|p| !solid(ctx, *p)).collect();
-    let before = failed;
-    let (_, f) = place_cells(ctx, &left, todo, &mut placed, None).await?;
-    failed = before + f;
-    if failed * 10 > total {
+    // What is left (the cells over the pillars, those no face of which was seen from where the player
+    // stood): again, walked up close to each, twice at most; every pass leaves fewer.
+    for pass in 0..3 {
+        let left: Vec<[i32; 3]> = walls.iter().copied().filter(|p| !solid(ctx, *p)).collect();
+        if left.is_empty() {
+            break;
+        }
+        let mut f = 0;
+        for p in left {
+            ctx.alive()?;
+            if pass > 0 {
+                let mut opts = crate::ctx::walk_opts();
+                opts.give_up_ticks = Some(200);
+                match ctx.walk_with(Goal::Near(p, 2.0), opts).await {
+                    Err(e) if e.fatal() => return Err(e),
+                    _ => {}
+                }
+            }
+            let (_, ff) = place_cells(ctx, &[p], todo, &mut placed, if pass > 0 { Some(ctx.feet()) } else { None }).await?;
+            f += ff;
+        }
+        failed = f;
+    }
+    if failed * 5 > total {
         return Err(SkillError::Failed(format!("the {} room: {failed} of {total} cells would not take a block", room.id())));
     }
     if let Some(base) = ctx.memory.base.as_mut() {
@@ -465,11 +511,13 @@ pub async fn build(ctx: &mut Ctx, room: Room) -> SkillResult {
     Ok(())
 }
 
-/// Where a room's top is built from: two spots down its middle, a half of the room each.
-fn pillar_spots(origin: [i32; 3], room: Room) -> [[i32; 3]; 2] {
+/// Where a room's top is built from: a spot by each corner, inside, so every wall cell is close under the
+/// eye (from the middle the walls were three off, the faces seen too flat, the roof already laid in the way).
+fn pillar_spots(origin: [i32; 3], room: Room) -> [[i32; 3]; 4] {
     let (a, b) = room.span();
-    let x = origin[0] + (a + b) / 2;
-    [[x, origin[1], origin[2] + 2], [x, origin[1], origin[2] + 6]]
+    let (x1, x2) = (origin[0] + a + 1, origin[0] + b - 1);
+    let (z1, z2) = (origin[2] + 2, origin[2] + WIDTH - 3);
+    [[x1, origin[1], z1], [x2, origin[1], z1], [x2, origin[1], z2], [x1, origin[1], z2]]
 }
 
 /// Blocks put in cells (bottom up), walking to each unless `from` holds the player where it stands.
@@ -486,7 +534,10 @@ async fn place_cells(ctx: &mut Ctx, cells: &[[i32; 3]], todo: u32, placed: &mut 
             let _ = dig(ctx, p).await;
         }
         if from.is_none() {
-            blocks_for(ctx, todo.saturating_sub(*placed)).await?;
+            // Out of blocks: enough for what is left fetched in one go.
+            if house_blocks(ctx) == 0 {
+                blocks_for(ctx, todo.saturating_sub(*placed)).await?;
+            }
             reach(ctx, p).await?;
         }
         let Some(block) = house_block(ctx) else {
@@ -774,6 +825,12 @@ pub async fn base_kit(ctx: &mut Ctx, level: &str) -> SkillResult {
     ctx.bot.client().command(&format!("tp @s {} {} {}", stand[0], stand[1], stand[2]));
     ctx.bot.client().command(&format!("spawnpoint @s {} {} {}", stand[0], stand[1], stand[2]));
     ctx.bot.wait_ticks(20).await?;
+    // A door, so the night's mobs stay out.
+    ctx.bot.client().command("give @s wooden_door");
+    ctx.bot.wait_ticks(5).await?;
+    if let Err(e) = hang_door(ctx).await {
+        ctx.say(&format!("kit: no door: {e}"));
+    }
     ctx.say(&format!("kit: a {level} base at {x0} {y0} {z0} ({} rooms)", rooms.len()));
     Ok(())
 }

@@ -339,6 +339,11 @@ impl Ctx {
         if !self.sheltering && self.dimension() == 0 && dusk && (home_bed || crate::skills::bed_item(self).is_some_and(|b| crate::skills::owns(self, &b))) {
             return Err(SkillError::Interrupted("night"));
         }
+        // A house near: every night in it, armor or not (in iron, out at night, the mobs of a mountain
+        // killed it twice in a row).
+        if !self.sheltering && self.dimension() == 0 && self.is_night() && home_bed {
+            return Err(SkillError::Interrupted("night"));
+        }
         if self.sheltering || self.dimension() != 0 || !self.is_night() || self.armored() {
             return Ok(());
         }
