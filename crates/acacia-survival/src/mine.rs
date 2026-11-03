@@ -445,6 +445,10 @@ async fn descend(ctx: &mut Ctx, y: i32, source: &MineSource, tally: &mut Tally) 
                         m.stairs.push(next);
                         m.dir = dir;
                     }
+                    // Two steps down a new staircase: its mouth shut behind.
+                    if ctx.memory.mine.as_ref().is_some_and(|m| m.stairs.len() == 3) {
+                        seal(ctx).await?;
+                    }
                     stepped = true;
                     break;
                 }
