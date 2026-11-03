@@ -182,8 +182,16 @@ pub async fn mine_for(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&
                 if now > before {
                     gained += now - before;
                     failures = 0;
-                } else if ctx.bot.block_name(target).is_some_and(source.blocks) {
-                    ctx.avoid_for(target, AVOID_TICKS);
+                } else {
+                    // Mined and nothing came of it: what was in hand says why (a tool not held drops no
+                    // ore), once a while in the log.
+                    let held = ctx.bot.state().item_name(ctx.bot.state().held_item()).map_or("nothing".to_owned(), |n| short(n).to_owned());
+                    let gone = !ctx.bot.block_name(target).is_some_and(source.blocks);
+                    let tick = ctx.tick();
+                    ctx.log.collapsed(tick, "no drop", &format!("mined {} at {:?}, no {} (held {held}, block {})", short(&block), target, short(&drop), if gone { "gone" } else { "still there" }));
+                    if !gone {
+                        ctx.avoid_for(target, AVOID_TICKS);
+                    }
                 }
             }
             Err(e) if e.fatal() => return Err(e),
