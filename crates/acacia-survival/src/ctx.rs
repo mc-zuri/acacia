@@ -156,6 +156,8 @@ pub struct Ctx {
     pub torches: Vec<[i32; 3]>,
     /// Fights nested in each other now.
     pub fight_depth: u32,
+    /// Only what is near is sought: no spiral search off across the map (a bed's sheep).
+    pub near_only: bool,
     /// Kinds of mob kept out of the world by command, every 40 ticks whatever the player is doing
     /// (`ACACIA_SURVIVAL_NO_MOBS=zombie,witch`; `ACACIA_SURVIVAL_NO_ZOMBIES=1` is every kind of zombie): no game
     /// rule spares one kind of mob.
@@ -266,6 +268,7 @@ impl Ctx {
             foraging: false,
             torches: Vec::new(),
             fight_depth: 0,
+            near_only: false,
             kept_out: kept_out(),
             mine_depth: 0,
             torch_retry_at: 0,

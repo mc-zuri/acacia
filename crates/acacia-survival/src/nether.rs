@@ -313,6 +313,9 @@ pub async fn find_warped_forest(ctx: &mut Ctx) -> SkillResult<[i32; 3]> {
 /// it does not fail it.
 async fn spiral_find(ctx: &mut Ctx, what: &str, target: fn(&str) -> bool) -> SkillResult<[i32; 3]> {
     let found = |ctx: &Ctx| ctx.scan.nearest(ctx.feet(), 160, |b| target(b), |_| false).first().map(|(p, _)| *p);
+    if ctx.near_only {
+        return Err(SkillError::NotFound(format!("no {what} near (only near is sought)")));
+    }
     let here = ctx.feet();
     let state = ctx.memory.searches.entry(what.to_owned()).or_default();
     if state.leg >= 24 {

@@ -498,7 +498,11 @@ pub async fn bed(ctx: &mut Ctx) -> SkillResult {
         if !sheep && stock_count(ctx, "minecraft:white_wool") < 3 {
             return Err(SkillError::NotFound("no sheep near for a bed".into()));
         }
-        planner::obtain(ctx, &item, 1).await?;
+        // Those near only: a sheep lost sight of sent the search spiralling hundreds of blocks off.
+        ctx.near_only = true;
+        let got = planner::obtain(ctx, &item, 1).await;
+        ctx.near_only = false;
+        got?;
     }
     if base::built(ctx, Room::Living) {
         base::place_home_bed(ctx).await?;
