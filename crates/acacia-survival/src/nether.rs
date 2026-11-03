@@ -900,6 +900,9 @@ pub async fn ender_pearls(ctx: &mut Ctx, n: u32) -> SkillResult {
 /// the search's place kept in the memory. After every eighth leg with nothing (`found` says), a pause:
 /// no failure, the milestone comes back to it; after twenty-four, none is near.
 pub async fn search_leg(ctx: &mut Ctx, what: &str, found: impl Fn(&Ctx) -> bool) -> SkillResult {
+    if ctx.near_only {
+        return Err(SkillError::NotFound(format!("no {what} near (only near is sought)")));
+    }
     let here = ctx.feet();
     let state = ctx.memory.searches.entry(what.to_owned()).or_default();
     if state.leg >= 24 {
