@@ -93,16 +93,20 @@ async fn seal(ctx: &mut Ctx) -> SkillResult {
     if skills::building_block(ctx).is_none() {
         return Ok(());
     }
+    let mut why = String::new();
     for c in cells {
         if !skills::solid(ctx, c) {
-            if let Err(e) = skills::fill(ctx, c).await {
-                tracing::debug!(?c, %e, "mouth cell not filled");
+            let Some(block) = skills::building_block(ctx) else { break };
+            // (The face the eye sees first: a blind click on the first solid face was refused.)
+            if let Err(e) = crate::base::put_block_at(ctx, c, &block).await {
+                why = e.to_string();
             }
         }
     }
     if !cells.iter().all(|c| skills::solid(ctx, *c)) {
         let tick = ctx.tick();
-        ctx.log.collapsed(tick, "mine not sealed", "mine: the staircase could not be shut behind");
+        let f = ctx.feet();
+        ctx.log.collapsed(tick, "mine not sealed", &format!("mine: the staircase could not be shut behind (from {f:?}, cells {cells:?}: {why})"));
     }
     if cells.iter().all(|c| skills::solid(ctx, *c)) {
         if let Some(m) = ctx.memory.mine.as_mut() {
