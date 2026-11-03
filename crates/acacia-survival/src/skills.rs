@@ -1087,9 +1087,14 @@ async fn night_at_home(ctx: &mut Ctx, bed: Option<[i32; 3]>) -> SkillResult {
         }
         ctx.wait(20).await?;
     }
-    // The doorway shut behind the player.
+    // The doorway shut behind the player, and what got in fought out.
     if crate::base::inside(ctx) {
         crate::base::shut(ctx).await?;
+    }
+    for _ in 0..20 {
+        let Some(mob) = crate::base::intruder(ctx) else { break };
+        ctx.say("night: a mob in the house, fought");
+        ctx.fight(mob).await?;
     }
     let slept = match bed {
         Some(bed) => crate::ctx::bounded(ctx.bot.sleep(bed)).await.map_err(|e| e.to_string()),
@@ -1102,8 +1107,17 @@ async fn night_at_home(ctx: &mut Ctx, bed: Option<[i32; 3]>) -> SkillResult {
     let mut waited = 0;
     while ctx.time_of_day() >= 12_000 && waited < 12_000 {
         if slept.is_err() {
-            if let Some(target) = ctx.threat() {
+            if let Some(target) = crate::base::intruder(ctx).or_else(|| ctx.threat()) {
                 ctx.fight(target).await?;
+            }
+            // Asleep yet, now the house is clear (the bed refuses with a monster near).
+            if let Some(b) = bed
+                && crate::base::intruder(ctx).is_none()
+                && waited % 400 == 0
+                && crate::ctx::bounded(ctx.bot.sleep(b)).await.is_ok()
+            {
+                ctx.say("night: asleep at home");
+                break;
             }
             // Back in, if a fight took the player out.
             if !crate::base::inside(ctx) {

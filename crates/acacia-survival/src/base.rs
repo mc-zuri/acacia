@@ -275,6 +275,23 @@ pub fn part_of_base(ctx: &Ctx, p: [i32; 3]) -> bool {
     house || field
 }
 
+/// A hostile mob inside the house (or in its doorway): fought whatever the gear, it shoots the player in
+/// its bed otherwise, again after each respawn there.
+pub fn intruder(ctx: &Ctx) -> Option<u64> {
+    let o = origin(ctx)?;
+    ctx.bot
+        .state()
+        .entities
+        .iter()
+        .filter(|e| crate::knowledge::is_hostile(&e.kind) && e.health().is_none_or(|h| h > 0.0))
+        .find(|e| {
+            let p = e.feet();
+            let (x, y, z) = (p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
+            (o[0]..o[0] + LENGTH).contains(&x) && (o[1] - 1..o[1] + HEIGHT).contains(&y) && (o[2] - 1..o[2] + WIDTH).contains(&z)
+        })
+        .map(|e| e.runtime_id)
+}
+
 /// Whether a room is built.
 pub fn built(ctx: &Ctx, room: Room) -> bool {
     ctx.memory.base.as_ref().is_some_and(|b| b.has(room.id()))
