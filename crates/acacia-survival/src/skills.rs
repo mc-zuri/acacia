@@ -1342,6 +1342,29 @@ pub async fn tunnel_toward(ctx: &mut Ctx, x: i32, z: i32, max: i32, stop: impl F
             Ok(()) => {}
         }
     }
+    // Lava ahead ends a straight tunnel: round it, four blocks aside (one way, then the other), and on
+    // towards the goal from there; three times at most.
+    let mut total = 0;
+    for detour in 0..=3 {
+        let (done, lava) = straight_tunnel(ctx, x, z, max - total, &stop).await?;
+        total += done;
+        if !lava || detour == 3 || total >= max {
+            break;
+        }
+        let here = ctx.feet();
+        let (dx, dz) = ((x - here[0]) as f32, (z - here[2]) as f32);
+        let len = dx.hypot(dz).max(1.0);
+        let side = if detour % 2 == 0 { 1.0 } else { -1.0 };
+        let (sx, sz) = (here[0] + (-dz / len * 4.0 * side).round() as i32, here[2] + (dx / len * 4.0 * side).round() as i32);
+        ctx.say(&format!("tunnel: lava ahead at {} {} {}; round it by {sx} {sz}", here[0], here[1], here[2]));
+        let (aside, _) = straight_tunnel(ctx, sx, sz, 6, &stop).await?;
+        total += aside;
+    }
+    Ok(total)
+}
+
+/// One straight tunnel (see [`tunnel_toward`]); how far it got, and whether lava ended it.
+async fn straight_tunnel(ctx: &mut Ctx, x: i32, z: i32, max: i32, stop: &dyn Fn(&Ctx) -> bool) -> SkillResult<(i32, bool)> {
     let start = ctx.feet();
     let (dx, dz) = ((x - start[0]) as f32, (z - start[2]) as f32);
     let len = dx.hypot(dz).max(1.0);
@@ -1357,7 +1380,7 @@ pub async fn tunnel_toward(ctx: &mut Ctx, x: i32, z: i32, max: i32, stop: impl F
         }
         // What it tunnels for found on the way: no further.
         if i % 16 == 0 && stop(ctx) {
-            return Ok(done);
+            return Ok((done, false));
         }
         ctx.doing = format!("tunnel towards {x} {z} ({i}/{max})");
         // One axis at a time: a diagonal step between two dug cells is no way through.
@@ -1370,15 +1393,15 @@ pub async fn tunnel_toward(ctx: &mut Ctx, x: i32, z: i32, max: i32, stop: impl F
                     return Err(e);
                 }
                 ctx.say(&format!("tunnel stopped at {step:?}: {e}"));
-                return Ok(done);
+                return Ok((done, e.to_string().contains("lava")));
             }
             match ctx.walk_with(Goal::Block(step), opts).await {
                 Err(e) if e.fatal() => return Err(e),
                 Err(e) => {
                     // The step not taken: lava come into it is blocked up before it flows to the player.
-                    seal_lava(ctx, step).await;
+                    let lava = seal_lava(ctx, step).await;
                     ctx.say(&format!("tunnel stopped at {step:?}: {e}"));
-                    return Ok(done);
+                    return Ok((done, lava));
                 }
                 Ok(()) => {}
             }
@@ -1386,7 +1409,7 @@ pub async fn tunnel_toward(ctx: &mut Ctx, x: i32, z: i32, max: i32, stop: impl F
         prev = cell;
         done = i;
     }
-    Ok(done)
+    Ok((done, false))
 }
 
 /// A tunnel cell two high opened: lava beside it sealed first, its floor filled if it would drop.
