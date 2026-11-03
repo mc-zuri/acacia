@@ -914,7 +914,10 @@ pub async fn search_leg(ctx: &mut Ctx, what: &str, found: impl Fn(&Ctx) -> bool)
     // fortress search goes, so the spiral covers the ground it says it does.
     let here = ctx.feet();
     let short_by = (((gx - here[0]).pow(2) + (gz - here[2]).pow(2)) as f32).sqrt();
-    if short_by > 24.0 && !found(ctx) {
+    // (Not in the overworld's deepslate, under y 0: sixty-four of it took a stone pickaxe fifteen thousand
+    // ticks.)
+    let tunnel_ok = ctx.dimension() != OVERWORLD || here[1] >= 0;
+    if short_by > 24.0 && tunnel_ok && !found(ctx) {
         match skills::tunnel_toward(ctx, gx, gz, 64, &found).await {
             Err(e) if e.fatal() => {
                 if let Some(s) = ctx.memory.searches.get_mut(what) {
