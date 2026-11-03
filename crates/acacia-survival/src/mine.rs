@@ -362,7 +362,16 @@ async fn go(ctx: &mut Ctx, feet: [i32; 3]) -> SkillResult {
                 let _ = skills::dig(ctx, c).await;
             }
         }
-        ctx.walk_with(Goal::Block(feet), mine_walk()).await?;
+        if let Err(e) = ctx.walk_with(Goal::Block(feet), mine_walk()).await {
+            if e.fatal() {
+                return Err(e);
+            }
+            // Off the mine's own cells (beside its mouth, in a hole of a night): onto them by an ordinary walk,
+            // a step that may dig (6000 ticks stood one cell off the first step, the mine's walk finding none).
+            let mut opts = crate::ctx::walk_opts();
+            opts.give_up_ticks = Some(300);
+            ctx.walk_with(Goal::Block(feet), opts).await?;
+        }
     }
     if ctx.feet() != feet && crate::scan::dist2(ctx.feet(), feet) > 1 {
         return Err(SkillError::NoPath(format!("not at {feet:?} in the mine (at {:?})", ctx.feet())));
