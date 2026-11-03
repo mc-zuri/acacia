@@ -352,7 +352,18 @@ async fn go(ctx: &mut Ctx, feet: [i32; 3]) -> SkillResult {
     if ctx.feet() == feet {
         return Ok(());
     }
-    ctx.walk_with(Goal::Block(feet), mine_walk()).await?;
+    if let Err(e) = ctx.walk_with(Goal::Block(feet), mine_walk()).await {
+        if e.fatal() {
+            return Err(e);
+        }
+        // A cell of the mine filled again (gravel fallen, a block placed in a fight): dug out, and once more.
+        for c in [up(feet, 1), feet] {
+            if skills::solid(ctx, c) {
+                let _ = skills::dig(ctx, c).await;
+            }
+        }
+        ctx.walk_with(Goal::Block(feet), mine_walk()).await?;
+    }
     if ctx.feet() != feet && crate::scan::dist2(ctx.feet(), feet) > 1 {
         return Err(SkillError::NoPath(format!("not at {feet:?} in the mine (at {:?})", ctx.feet())));
     }
