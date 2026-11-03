@@ -160,10 +160,15 @@ fn candidates(ctx: &Ctx, pred: fn(&str) -> bool) -> Vec<[i32; 3]> {
     let witches: Vec<[f32; 3]> = if ctx.armored() {
         Vec::new()
     } else {
-        ctx.bot.state().entities.iter().filter(|e| short(&e.kind) == "witch").map(|e| {
+        // Those in sight, and those met before (a hut's witches killed it at the trees by it, death after
+        // death, whenever none was in sight from where it chose them).
+        let mut w: Vec<[f32; 3]> = ctx.bot.state().entities.iter().filter(|e| short(&e.kind) == "witch").map(|e| {
             let f = e.feet();
             [f.x, f.y, f.z]
-        }).collect()
+        }).collect();
+        let met = ctx.memory.witches.iter().copied().chain(ctx.memory.deaths.iter().filter(|d| d.cause.contains("witch") && d.dimension == 0).map(|d| d.at));
+        w.extend(met.map(|p| [p[0] as f32, p[1] as f32, p[2] as f32]));
+        w
     };
     // The index as it stood when the chunk was read; a block dug since (by the player, a creeper) is
     // looked at as it is now, where its chunk is in view.
