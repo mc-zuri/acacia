@@ -182,6 +182,12 @@ fn ground_top(ctx: &Ctx, x: i32, z: i32, y: i32) -> Option<(i32, bool)> {
 
 /// The flattest dry site near the player for the whole house (and a margin round it): its origin.
 pub fn pick_site(ctx: &Ctx) -> Option<[i32; 3]> {
+    pick_site_with(ctx, false)
+}
+
+/// [`pick_site`], `loose`: witches only within 24, and up to 16 up or down (none found by the strict rules
+/// in three places, the wood milestone failed for want of a house).
+fn pick_site_with(ctx: &Ctx, loose: bool) -> Option<[i32; 3]> {
     let feet = ctx.feet();
     let mut heights = std::collections::HashMap::new();
     let (lx, lz) = (LENGTH + 2, WIDTH + 2);
@@ -201,7 +207,8 @@ pub fn pick_site(ctx: &Ctx) -> Option<[i32; 3]> {
     }).collect();
     witches.extend(ctx.memory.witches.iter().copied());
     witches.extend(ctx.memory.deaths.iter().filter(|d| d.cause.contains("witch") && d.dimension == crate::nether::OVERWORLD).map(|d| d.at));
-    let by_witches = |x: i32, z: i32| witches.iter().any(|w| (w[0] - x).pow(2) + (w[2] - z).pow(2) < 48 * 48);
+    let keep_off = if loose { 24 } else { 48 };
+    let by_witches = |x: i32, z: i32| witches.iter().any(|w| (w[0] - x).pow(2) + (w[2] - z).pow(2) < keep_off * keep_off);
     let mut best: Option<(i64, [i32; 3])> = None;
     for ox in (feet[0] - SITE_RANGE..=feet[0] + SITE_RANGE - lx).step_by(2) {
         for oz in (feet[2] - SITE_RANGE..=feet[2] + SITE_RANGE - lz).step_by(2) {
@@ -225,7 +232,7 @@ pub fn pick_site(ctx: &Ctx) -> Option<[i32; 3]> {
             let median = ys[ys.len() / 2];
             // Not up a cliff or down a pit from where the player stands (a site 17 over it on a hilltop: no way
             // up found, the build failed time after time).
-            if (median - feet[1]).abs() > 10 {
+            if (median - feet[1]).abs() > if loose { 16 } else { 10 } {
                 continue;
             }
             let rough: i64 = ys.iter().map(|y| i64::from((y - median).abs())).sum();
@@ -277,6 +284,9 @@ pub async fn found(ctx: &mut Ctx) -> SkillResult<[i32; 3]> {
         ctx.say(&format!("no site for a house here: on {dx} {dz} to look"));
         skills::travel(ctx, f[0] + dx, f[2] + dz).await?;
         site = pick_site(ctx);
+    }
+    if site.is_none() {
+        site = pick_site_with(ctx, true);
     }
     let origin = site.ok_or_else(|| SkillError::NotFound("no dry site for a house near".into()))?;
     ctx.memory.base = Some(Base { origin, ..Default::default() });
