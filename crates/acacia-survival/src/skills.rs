@@ -100,13 +100,17 @@ pub async fn mine_for(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&
         }
         let Some(target) = candidates(ctx, source.blocks).into_iter().next() else {
             explored += 1;
-            if explored > 6 {
-                return Err(SkillError::NotFound(format!("nothing to mine nearby after exploring {} times", explored - 1)));
-            }
             match source.depth {
-                Some(y) if ctx.feet()[1] > y + 4 && ctx.dimension() == 0 => {
+                Some(y) if ctx.feet()[1] > y + 4 && ctx.dimension() == 0 && explored <= 2 => {
                     ctx.doing = format!("going down to y {y}");
                     ctx.walk(Goal::Y(y)).await.or_else(|e| if e.fatal() { Err(e) } else { Ok(()) })?;
+                }
+                // None in range: a widening spiral out for it (gravel for flint, sand, clay a long way
+                // off), its place kept from try to try; a few explores round the spot found none.
+                _ if explored > 3 => {
+                    let blocks = source.blocks;
+                    let what = format!("{} to mine", want.map_or("blocks", short));
+                    crate::nether::search_leg(ctx, &what, move |ctx| !candidates(ctx, blocks).is_empty()).await?;
                 }
                 _ => explore(ctx).await?,
             }
