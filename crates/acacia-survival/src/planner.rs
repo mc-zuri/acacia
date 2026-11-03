@@ -32,16 +32,32 @@ impl Need {
     }
 }
 
-/// Every item the player has, by name, worn ones too.
+/// The window of the screen's own slots (the cursor, a crafting grid, its result): what lies there is
+/// not the player's to use, a stone pickaxe left in a craft's result slot counted as owned while the
+/// wooden one mined the iron for nothing.
+const SCREEN_WINDOW: i32 = 124;
+
+/// Every item the player has, by name, worn ones too (not what lies in the screen's slots).
 pub fn owned_all(bot: &Bot) -> Vec<(String, u32)> {
-    bot.state().inventory_summary()
+    let state = bot.state();
+    let mut totals: std::collections::BTreeMap<String, u32> = std::collections::BTreeMap::new();
+    for (_, _, s) in state.inventory.iter().filter(|(w, _, s)| *w != SCREEN_WINDOW && !s.is_empty()) {
+        let name = state.item_name(s).map_or_else(|| format!("#{}", s.network_id), str::to_owned);
+        *totals.entry(name).or_default() += u32::from(s.count);
+    }
+    totals.into_iter().collect()
 }
 
-/// How many of an item the player has (worn ones too).
+/// How many of an item the player has (worn ones too; not in the screen's slots).
 pub fn count(bot: &Bot, name: &str) -> u32 {
     let name = id(name);
     let state = bot.state();
-    state.inventory.iter().filter(|(_, _, s)| !s.is_empty() && state.item_name(s) == Some(name.as_str())).map(|(_, _, s)| u32::from(s.count)).sum()
+    state
+        .inventory
+        .iter()
+        .filter(|(w, _, s)| *w != SCREEN_WINDOW && !s.is_empty() && state.item_name(s) == Some(name.as_str()))
+        .map(|(_, _, s)| u32::from(s.count))
+        .sum()
 }
 
 /// How many items of a tag the player has.
