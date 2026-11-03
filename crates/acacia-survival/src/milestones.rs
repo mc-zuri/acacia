@@ -477,7 +477,9 @@ fn bed_available(ctx: &Ctx) -> bool {
     }
     // With the house standing, a bed is looked for whatever is in sight: without one each death comes back
     // at the world's spawn, out in the night, among the mobs that made it.
-    if base::built(ctx, Room::Living) {
+    // With the first tools (wood/mid) too, by day: a bed looked for before the house (each death without one
+    // came back at the world's spawn among the mobs that made it, twelve in a row).
+    if base::built(ctx, Room::Living) || (ctx.memory.reached("wood/mid") && !ctx.is_night()) {
         return true;
     }
     let me = ctx.me();
