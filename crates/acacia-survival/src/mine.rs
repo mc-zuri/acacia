@@ -425,7 +425,7 @@ async fn step(ctx: &mut Ctx, to: [i32; 3], sky_ok: bool, source: &MineSource, ta
     // the mine is left for more (a staircase dug on in the dark below y 0 filled with skeletons).
     let dark = ctx.memory.mine.as_ref().is_some_and(|m| !lit(m, to));
     if dark && skills::count_torches(ctx) == 0 {
-        if ctx.tick() >= ctx.torch_retry_at {
+        if ctx.tick() >= ctx.torch_retry_at && ctx.mine_depth <= 1 {
             match crate::planner::obtain(ctx, "minecraft:torch", 4).await {
                 Err(e) if e.fatal() => return Err(e),
                 Err(e) => {
@@ -516,7 +516,13 @@ fn level_at(ctx: &mut Ctx, bottom: [i32; 3]) -> usize {
 /// the source's depth, along the level's branches (opening new ones as it goes), the wanted blocks in their
 /// walls taken where safe. A level used up, the staircase goes on down to the next.
 pub async fn branch_mine(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&str>) -> SkillResult {
+    // Torches need coal, coal is mined, the mine wants torches: round and round until the stack gave out.
+    if ctx.mine_depth >= 2 {
+        return Err(SkillError::NotFound("a mine trip inside a mine trip inside another".into()));
+    }
+    ctx.mine_depth += 1;
     let result = mine_levels(ctx, source, n, want).await;
+    ctx.mine_depth -= 1;
     // Out by the staircase when it failed (a walk out of the mine goes up the staircase by itself; done,
     // the player stays below for the next ore).
     if result.is_err() && !matches!(result, Err(SkillError::Died | SkillError::Disconnected)) && ctx.alive().is_ok() {
@@ -541,7 +547,7 @@ async fn mine_levels(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&s
     // (A craft at a time: the server refused twelve at once, and took four.)
     for _ in 0..6 {
         let have = skills::count_torches(ctx);
-        if have >= 24 {
+        if have >= 24 || ctx.mine_depth > 1 {
             break;
         }
         match crate::planner::obtain(ctx, "minecraft:torch", have + 4).await {

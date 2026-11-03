@@ -154,6 +154,9 @@ pub struct Ctx {
     pub foraging: bool,
     /// Torches set down in tunnels.
     pub torches: Vec<[i32; 3]>,
+    /// Mine trips nested in each other (a mine's torches need coal, coal is mined): only the outer one
+    /// fetches torches, and no more than two deep.
+    pub mine_depth: u32,
     /// No torch is made before this tick (the last craft was refused).
     pub torch_retry_at: u64,
     /// What is being gathered for stock (`#logs`): not taken out of the storage it is meant to fill.
@@ -256,6 +259,7 @@ impl Ctx {
             left_alone: HashMap::new(),
             foraging: false,
             torches: Vec::new(),
+            mine_depth: 0,
             torch_retry_at: 0,
             gathering: None,
             fight_starts: HashMap::new(),
