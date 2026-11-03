@@ -19,7 +19,7 @@ const IRON_ARMOR: [&str; 4] = [
     "replaceitem entity @s slot.armor.feet 0 iron_boots",
 ];
 
-pub static STAGES: [Stage; 8] = [
+pub static STAGES: [Stage; 16] = [
     Stage { id: "fresh", reached: &[], kit: &[], until: "iron" },
     Stage { id: "stone", reached: &["wood"], kit: &["give @s wooden_pickaxe", "give @s wooden_axe", "give @s crafting_table", "give @s oak_log 64", "give @s oak_log 64"], until: "iron" },
     Stage {
@@ -78,6 +78,32 @@ pub static STAGES: [Stage; 8] = [
     Stage { id: "eyes", reached: &["wood", "stone", "food", "bed", "iron", "diamonds", "nether"], kit: EYES_KIT, until: "eyes" },
     Stage { id: "dragon", reached: &["wood", "stone", "food", "bed", "iron", "diamonds", "nether", "eyes"], kit: DRAGON_KIT, until: "end" },
     Stage { id: "full", reached: &[], kit: &[], until: "end" },
+    // Fights in an arena (crate::combat::trial): the kit a sword, a shield and a bow; the mobs summoned.
+    Stage { id: "combat-zombie", reached: ALL_BUT_END, kit: COMBAT_KIT, until: "end" },
+    Stage { id: "combat-skeleton", reached: ALL_BUT_END, kit: COMBAT_KIT, until: "end" },
+    Stage { id: "combat-creeper", reached: ALL_BUT_END, kit: COMBAT_KIT, until: "end" },
+    Stage { id: "combat-spider", reached: ALL_BUT_END, kit: COMBAT_KIT, until: "end" },
+    Stage { id: "combat-witch", reached: ALL_BUT_END, kit: COMBAT_KIT, until: "end" },
+    Stage { id: "combat-pack", reached: ALL_BUT_END, kit: COMBAT_KIT, until: "end" },
+    Stage { id: "combat-group", reached: ALL_BUT_END, kit: COMBAT_KIT, until: "end" },
+    Stage { id: "combat-horde", reached: ALL_BUT_END, kit: COMBAT_KIT, until: "end" },
+];
+
+const ALL_BUT_END: &[&str] = &["wood", "stone", "food", "bed", "iron", "diamonds", "nether", "eyes"];
+
+/// A sharp sword, a shield in the off hand, a bow, food; no armor (every hit counts).
+const COMBAT_KIT: &[&str] = &[
+    "clear @s",
+    "replaceitem entity @s slot.weapon.offhand 0 shield",
+    "@select 1",
+    "replaceitem entity @s slot.hotbar 1 bow",
+    "enchant @s power 5",
+    "enchant @s infinity 1",
+    "@select 0",
+    "replaceitem entity @s slot.hotbar 0 diamond_sword",
+    "enchant @s sharpness 5",
+    "give @s arrow 16",
+    "give @s cooked_beef 16",
 ];
 
 /// Diamond tools, iron armor and a shield, food, blocks, a bow: what the diamonds milestone leaves.

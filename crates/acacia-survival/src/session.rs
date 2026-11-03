@@ -127,7 +127,7 @@ async fn play(server: &mut Server, options: &SessionOptions, name: &str, dir: Pa
     }
     let mut run = Run::new(&options.until, options.max_ticks);
     let memory_path = dir.join("memory.json");
-    result.outcome = run.play(&mut ctx, &memory_path).await;
+    result.outcome = if crate::combat::trial_foes(options.stage.id).is_some() { crate::combat::trial(&mut ctx, options.stage.id).await } else { run.play(&mut ctx, &memory_path).await };
     ctx.memory.save(&memory_path);
     result.milestones = run.milestone_ticks.clone();
     result.deaths = run.deaths;

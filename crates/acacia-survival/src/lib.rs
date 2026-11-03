@@ -2,6 +2,7 @@
 //! plays on.
 
 pub mod base;
+pub mod combat;
 pub mod ctx;
 pub mod farm;
 pub mod end;
