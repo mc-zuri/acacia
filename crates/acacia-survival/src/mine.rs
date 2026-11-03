@@ -424,23 +424,10 @@ async fn descend(ctx: &mut Ctx, y: i32, source: &MineSource, tally: &mut Tally) 
         let m = ctx.memory.mine.as_ref().expect("a mine");
         (m.stairs.clone(), m.dir)
     };
-    // Down what is dug, a torch set where a stretch of it is dark.
-    let target = stairs.iter().copied().find(|s| s[1] <= y).unwrap_or(*stairs.last().expect("an entrance"));
-    // From where the player is on (or off) the staircase: not up to its top again.
-    let here = ctx.feet()[1];
-    let from = stairs.iter().position(|s| s[1] <= here).unwrap_or(0);
-    for (i, s) in stairs.iter().copied().enumerate().skip(from).take_while(|(_, s)| *s != target) {
-        if ctx.memory.mine.as_ref().is_some_and(|m| !lit(m, s)) && skills::count_torches(ctx) > 0 {
-            go(ctx, s).await?;
-            light_tunnel(ctx).await?;
-        }
-        // Past the mouth: shut behind.
-        if i == 2 {
-            go(ctx, s).await?;
-            seal(ctx).await?;
-        }
-    }
-    go(ctx, target).await?;
+    // Down what is dug, a step at a time (a torch set where a stretch of it is dark, the mouth shut behind).
+    let ti = stairs.iter().position(|s| s[1] <= y).unwrap_or(stairs.len() - 1);
+    let target = stairs[ti];
+    go_stairs(ctx, ti).await?;
     let mut bottom = target;
     while bottom[1] > y.max(FLOOR) {
         let n = ctx.memory.mine.as_ref().map_or(0, |m| m.stairs.len());
@@ -622,25 +609,84 @@ async fn mine_levels(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&s
     Err(SkillError::NotFound(format!("none of it in the mine (y {y})")))
 }
 
+/// A cell of the mine's own filled again (gravel or sand fallen in): opened, by the same rule. Not the
+/// mouth while it is shut.
+async fn clear(ctx: &mut Ctx, feet: [i32; 3]) -> SkillResult {
+    for c in [up(feet, 2), up(feet, 1), feet] {
+        let (ours, shut) = match ctx.memory.mine.as_ref() {
+            Some(m) => (m.dug.contains(&c), m.sealed && mouth(m).is_some_and(|cells| cells.contains(&c))),
+            None => (false, false),
+        };
+        if !ours || shut || !skills::solid(ctx, c) {
+            continue;
+        }
+        let why = {
+            let empty = HashSet::new();
+            let dug = ctx.memory.mine.as_ref().map_or(&empty, |m| &m.dug);
+            unsafe_reason(c, dug, true, |p| Kind::of(ctx, p))
+        };
+        if let Some(why) = why {
+            return Err(SkillError::Failed(format!("unsafe: the mine's {c:?} filled in ({why})")));
+        }
+        hold_pickaxe(ctx, knowledge::WOOD).await?;
+        for _ in 0..6 {
+            if !skills::solid(ctx, c) {
+                break;
+            }
+            crate::ctx::bounded(ctx.bot.break_block(c)).await?;
+            ctx.wait(6).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Along the staircase, a step at a time, to its cell `to` (down or up): what fell into it cleared, a
+/// torch set where it is dark, its mouth shut behind on the way down.
+async fn go_stairs(ctx: &mut Ctx, to: usize) -> SkillResult {
+    let stairs = ctx.memory.mine.as_ref().map(|m| m.stairs.clone()).unwrap_or_default();
+    if stairs.is_empty() {
+        return Ok(());
+    }
+    let feet = ctx.feet();
+    let cur = stairs.iter().position(|s| *s == feet).unwrap_or_else(|| (0..stairs.len()).min_by_key(|i| crate::scan::dist2(stairs[*i], feet)).unwrap_or(0));
+    if stairs[cur] != feet {
+        go(ctx, stairs[cur]).await?;
+    }
+    let path: Vec<usize> = if to >= cur { (cur + 1..=to.min(stairs.len() - 1)).collect() } else { (to..cur).rev().collect() };
+    for i in path {
+        let s = stairs[i];
+        clear(ctx, ctx.feet()).await?;
+        clear(ctx, s).await?;
+        go(ctx, s).await?;
+        if to > cur {
+            if ctx.memory.mine.as_ref().is_some_and(|m| !lit(m, s)) && skills::count_torches(ctx) > 0 {
+                light_tunnel(ctx).await?;
+            }
+            if i == 2 {
+                seal(ctx).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Out of the mine by the staircase, to the surface.
 pub async fn leave(ctx: &mut Ctx) -> SkillResult {
     let Some(m) = ctx.memory.mine.as_ref() else { return Ok(()) };
     if !m.dug.contains(&ctx.feet()) {
         return Ok(());
     }
-    let top = m.stairs[0];
-    let below = m.stairs.get(2).copied();
+    let has_below = m.stairs.len() > 2;
     ctx.doing = "out of the mine by the staircase".into();
     // The night's rule (stop where you are) not for this walk: it is the way to shelter.
     let was = std::mem::replace(&mut ctx.sheltering, true);
     let r = async {
-        if ctx.memory.mine.as_ref().is_some_and(|m| m.sealed)
-            && let Some(b) = below
-        {
-            go(ctx, b).await?;
+        // Up the staircase from wherever the player is in the mine (its nearest step first).
+        if has_below && ctx.memory.mine.as_ref().is_some_and(|m| m.sealed) {
+            go_stairs(ctx, 2).await?;
             unseal(ctx).await?;
         }
-        go(ctx, top).await
+        go_stairs(ctx, 0).await
     }
     .await;
     ctx.sheltering = was;
