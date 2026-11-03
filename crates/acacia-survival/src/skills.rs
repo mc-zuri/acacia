@@ -718,6 +718,7 @@ pub async fn hold(ctx: &mut Ctx, item: &str) -> SkillResult {
 /// Places a block beside the player; returns where. Any air cell in reach with a solid block to
 /// click against will do (the ground under it first); with none, one is dug out.
 pub async fn place_near(ctx: &mut Ctx, item: &str) -> SkillResult<[i32; 3]> {
+    let (mut candidates_seen, mut first_refusal) = (0usize, None::<String>);
     for attempt in 0..3 {
         hold(ctx, item).await?;
         let feet = ctx.feet();
@@ -746,6 +747,7 @@ pub async fn place_near(ctx: &mut Ctx, item: &str) -> SkillResult<[i32; 3]> {
             }
         }
         cells.sort_by_key(|(cell, _, face)| (dist2(*cell, feet), *face != Face::Up));
+        candidates_seen = cells.len();
         for (cell, against, face) in cells.into_iter().take(16) {
             match crate::ctx::bounded(ctx.bot.place_block(against, face)).await {
                 Ok(()) => {
@@ -755,7 +757,10 @@ pub async fn place_near(ctx: &mut Ctx, item: &str) -> SkillResult<[i32; 3]> {
                     }
                     tracing::debug!(?cell, now = ?ctx.bot.block_name(cell), "placed, but the block is not there");
                 }
-                Err(e) => tracing::debug!(?cell, %e, "place refused"),
+                Err(e) => {
+                    tracing::debug!(?cell, %e, "place refused");
+                    first_refusal.get_or_insert_with(|| format!("{cell:?}: {e}"));
+                }
             }
             ctx.alive()?;
         }
@@ -768,7 +773,11 @@ pub async fn place_near(ctx: &mut Ctx, item: &str) -> SkillResult<[i32; 3]> {
         }
         ctx.wait(2).await?;
     }
-    Err(SkillError::Failed(format!("no room to place {}", short(item))))
+    Err(SkillError::Failed(format!(
+        "no room to place {} ({candidates_seen} cells; first refused: {})",
+        short(item),
+        first_refusal.as_deref().unwrap_or("none tried")
+    )))
 }
 
 /// A block for building (shelters, pillars): the bag's commonest.
