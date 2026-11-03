@@ -452,10 +452,18 @@ async fn mine_levels(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&s
         ctx.memory.mine = Some(mine);
     }
     // Torches to light it with (coal from the storage, made into them).
-    if skills::count_torches(ctx) < 8 {
-        match crate::planner::obtain(ctx, "minecraft:torch", 16).await {
+    // (A craft at a time: the server refused twelve at once, and took four.)
+    for _ in 0..4 {
+        let have = skills::count_torches(ctx);
+        if have >= 12 {
+            break;
+        }
+        match crate::planner::obtain(ctx, "minecraft:torch", have + 4).await {
             Err(e) if e.fatal() => return Err(e),
-            Err(e) => ctx.say(&format!("mine: no torches ({e}); in the dark")),
+            Err(e) => {
+                ctx.say(&format!("mine: short of torches ({have}: {e})"));
+                break;
+            }
             Ok(()) => {}
         }
     }
