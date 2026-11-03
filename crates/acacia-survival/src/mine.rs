@@ -73,6 +73,51 @@ pub struct Mine {
     /// player twice there).
     #[serde(default)]
     pub torches: Vec<[i32; 3]>,
+    /// The staircase shut at the surface behind the player (the night's mobs walked down it: seven of
+    /// them met it at the bottom).
+    #[serde(default)]
+    pub sealed: bool,
+}
+
+/// The two cells that open the staircase on the surface: over its first step, at the ground's height.
+fn mouth(m: &Mine) -> Option<[[i32; 3]; 2]> {
+    let s1 = *m.stairs.get(1)?;
+    Some([up(s1, 1), up(s1, 2)])
+}
+
+/// The staircase shut behind the player (standing a step or two below its mouth).
+async fn seal(ctx: &mut Ctx) -> SkillResult {
+    let Some(cells) = ctx.memory.mine.as_ref().filter(|m| !m.sealed).and_then(mouth) else { return Ok(()) };
+    if skills::building_block(ctx).is_none() {
+        return Ok(());
+    }
+    for c in cells {
+        if !skills::solid(ctx, c) {
+            let _ = skills::fill(ctx, c).await;
+        }
+    }
+    if cells.iter().all(|c| skills::solid(ctx, *c)) {
+        if let Some(m) = ctx.memory.mine.as_mut() {
+            m.sealed = true;
+        }
+        let tick = ctx.tick();
+        ctx.log.collapsed(tick, "mine sealed", "mine: the staircase shut behind");
+    }
+    Ok(())
+}
+
+/// The staircase's mouth opened (from either side of it).
+async fn unseal(ctx: &mut Ctx) -> SkillResult {
+    let Some(cells) = ctx.memory.mine.as_ref().filter(|m| m.sealed).and_then(mouth) else { return Ok(()) };
+    for c in cells.into_iter().rev() {
+        if skills::solid(ctx, c) {
+            skills::dig(ctx, c).await?;
+        }
+    }
+    if let Some(m) = ctx.memory.mine.as_mut() {
+        m.sealed = false;
+    }
+    Ok(())
 }
 
 /// Whether a cell of the mine has a torch near.
@@ -373,10 +418,15 @@ async fn descend(ctx: &mut Ctx, y: i32, source: &MineSource, tally: &mut Tally) 
     };
     // Down what is dug, a torch set where a stretch of it is dark.
     let target = stairs.iter().copied().find(|s| s[1] <= y).unwrap_or(*stairs.last().expect("an entrance"));
-    for s in stairs.iter().copied().take_while(|s| *s != target) {
+    for (i, s) in stairs.iter().copied().enumerate().take_while(|(_, s)| *s != target) {
         if ctx.memory.mine.as_ref().is_some_and(|m| !lit(m, s)) && skills::count_torches(ctx) > 0 {
             go(ctx, s).await?;
             light_tunnel(ctx).await?;
+        }
+        // Past the mouth: shut behind.
+        if i == 2 {
+            go(ctx, s).await?;
+            seal(ctx).await?;
         }
     }
     go(ctx, target).await?;
@@ -477,6 +527,7 @@ async fn mine_levels(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&s
     if !in_mine {
         ctx.doing = "to the mine".into();
         ctx.walk(Goal::Block(entrance)).await?;
+        unseal(ctx).await?;
     }
     for _ in 0..6 {
         if tally.gained(ctx) >= n {
@@ -563,10 +614,20 @@ pub async fn leave(ctx: &mut Ctx) -> SkillResult {
         return Ok(());
     }
     let top = m.stairs[0];
+    let below = m.stairs.get(2).copied();
     ctx.doing = "out of the mine by the staircase".into();
     // The night's rule (stop where you are) not for this walk: it is the way to shelter.
     let was = std::mem::replace(&mut ctx.sheltering, true);
-    let r = go(ctx, top).await;
+    let r = async {
+        if ctx.memory.mine.as_ref().is_some_and(|m| m.sealed)
+            && let Some(b) = below
+        {
+            go(ctx, b).await?;
+            unseal(ctx).await?;
+        }
+        go(ctx, top).await
+    }
+    .await;
     ctx.sheltering = was;
     r
 }
