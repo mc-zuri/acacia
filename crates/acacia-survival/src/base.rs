@@ -253,7 +253,27 @@ pub async fn found(ctx: &mut Ctx) -> SkillResult<[i32; 3]> {
     {
         skills::travel(ctx, spawn[0], spawn[2]).await?;
     }
-    let origin = pick_site(ctx).ok_or_else(|| SkillError::NotFound("no dry site for a house near".into()))?;
+    // None here (water, hills, a witches' hut near): further off, away from the witches (or on), and again.
+    let mut site = pick_site(ctx);
+    for round in 0..3 {
+        if site.is_some() {
+            break;
+        }
+        let f = ctx.feet();
+        let away = ctx.memory.witches.iter().chain(ctx.memory.deaths.iter().map(|d| &d.at)).min_by_key(|w| dist2(**w, f)).copied();
+        let (dx, dz) = match away {
+            Some(w) if dist2(w, f) < 96 * 96 => {
+                let (vx, vz) = ((f[0] - w[0]) as f32, (f[2] - w[2]) as f32);
+                let n = (vx * vx + vz * vz).sqrt().max(1.0);
+                ((vx / n * 64.0) as i32, (vz / n * 64.0) as i32)
+            }
+            _ => [(64, 0), (0, 64), (-64, 0)][round],
+        };
+        ctx.say(&format!("no site for a house here: on {dx} {dz} to look"));
+        skills::travel(ctx, f[0] + dx, f[2] + dz).await?;
+        site = pick_site(ctx);
+    }
+    let origin = site.ok_or_else(|| SkillError::NotFound("no dry site for a house near".into()))?;
     ctx.memory.base = Some(Base { origin, ..Default::default() });
     ctx.memory.home = Some(Place { at: origin, dimension: crate::nether::OVERWORLD });
     ctx.say(&format!("home founded at {} {} {}", origin[0], origin[1], origin[2]));
