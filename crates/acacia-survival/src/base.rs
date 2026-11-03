@@ -829,7 +829,31 @@ pub async fn patch(ctx: &mut Ctx) -> SkillResult {
     }
     let n = gaps.len() as u32;
     let mut placed = 0;
-    let (done, _) = place_cells(ctx, &gaps, n, &mut placed, None).await?;
+    // The low ones from the floor; the top row and the roof from up on a pillar by each corner, as built.
+    let low: Vec<[i32; 3]> = gaps.iter().copied().filter(|p| p[1] <= o[1] + 1).collect();
+    let (mut done, _) = place_cells(ctx, &low, n, &mut placed, None).await?;
+    let standing: Vec<Room> = [Room::Living, Room::Storage, Room::Enchanting].into_iter().filter(|r| built(ctx, *r)).collect();
+    for room in standing {
+        for spot in pillar_spots(o, room) {
+            let me = [spot[0], o[1] + 2, spot[2]];
+            let near: Vec<[i32; 3]> = gaps.iter().copied().filter(|p| p[1] > o[1] + 1 && !solid(ctx, *p) && !(p[0] == me[0] && p[2] == me[2]) && dist2(*p, [me[0], me[1] + 1, me[2]]) <= 18).collect();
+            if near.is_empty() {
+                continue;
+            }
+            match ctx.walk_with(Goal::Block(spot), crate::ctx::walk_opts()).await {
+                Err(e) if e.fatal() => return Err(e),
+                Err(_) => continue,
+                Ok(()) => {}
+            }
+            blocks_for(ctx, near.len() as u32 + 4).await?;
+            if skills::pillar_up(ctx, o[1] + 2).await.is_err() {
+                continue;
+            }
+            let (d, _) = place_cells(ctx, &near, n, &mut placed, Some(ctx.feet())).await?;
+            done += d;
+            let _ = skills::dig_down(ctx, o[1]).await;
+        }
+    }
     ctx.say(&format!("house patched: {done} of {n} gaps filled"));
     Ok(())
 }
