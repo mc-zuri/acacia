@@ -1077,6 +1077,14 @@ pub async fn back_for_drops(ctx: &mut Ctx) -> SkillResult {
     if death.dimension != NETHER || ctx.tick().saturating_sub(death.tick) > 4500 || ctx.drops_fetched == Some(death.tick) {
         return Ok(());
     }
+    // Not across the nether: four hundred blocks from the portal the trip back wore the player down to
+    // a few hp, and it died on the way, again and again.
+    let portal = ctx.memory.nether_portal.map(|p| p.at);
+    if portal.is_some_and(|p| crate::scan::dist2(p, death.at) > 160 * 160) {
+        ctx.drops_fetched = Some(death.tick);
+        ctx.say(&format!("drops at {} {} {} too far from the portal to go back for", death.at[0], death.at[1], death.at[2]));
+        return Ok(());
+    }
     ctx.drops_fetched = Some(death.tick);
     to_nether(ctx).await?;
     ctx.doing = format!("back for the drops at {} {} {}", death.at[0], death.at[1], death.at[2]);
