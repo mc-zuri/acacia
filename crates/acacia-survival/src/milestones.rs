@@ -491,6 +491,13 @@ fn bed_available(ctx: &Ctx) -> bool {
 pub async fn bed(ctx: &mut Ctx) -> SkillResult {
     let item = skills::bed_item(ctx).ok_or_else(|| SkillError::NotFound("no bed item on this server".into()))?;
     if !skills::owns(ctx, &item) {
+        // Wool only from sheep in sight (or the wool had): the search for them spiralled hundreds of blocks off,
+        // the player starving and lost; put off, it is tried again when some are near.
+        let me = ctx.me();
+        let sheep = ctx.bot.state().entities.nearest(&me, |e| short(&e.kind) == "sheep" && e.distance_sq(&me) < 64.0 * 64.0 && !ctx.is_left_alone(e.runtime_id)).is_some();
+        if !sheep && stock_count(ctx, "minecraft:white_wool") < 3 {
+            return Err(SkillError::NotFound("no sheep near for a bed".into()));
+        }
         planner::obtain(ctx, &item, 1).await?;
     }
     if base::built(ctx, Room::Living) {
