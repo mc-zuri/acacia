@@ -512,9 +512,12 @@ pub async fn pillar_up(ctx: &mut Ctx, to_y: i32) -> SkillResult {
         hold(ctx, &block).await?;
         let base = ctx.feet();
         ctx.doing = format!("pillar up to y {to_y} (at {})", base[1]);
-        // Head room first.
+        // Head room first (not into lava: what is over it would pour down).
         for dy in [2, 3] {
             let above = [base[0], base[1] + dy, base[2]];
+            if (1..=2).any(|d| ctx.bot.block_name([above[0], above[1] + d, above[2]]).is_some_and(|b| b.contains("lava"))) {
+                return Err(SkillError::NoPath(format!("lava over the pillar at {above:?}")));
+            }
             if solid(ctx, above) {
                 let _ = dig(ctx, above).await;
             }
@@ -841,7 +844,7 @@ pub async fn place_near(ctx: &mut Ctx, item: &str) -> SkillResult<[i32; 3]> {
 }
 
 /// A block for building (shelters, pillars): the bag's commonest.
-fn building_block(ctx: &Ctx) -> Option<String> {
+pub fn building_block(ctx: &Ctx) -> Option<String> {
     let preferred = ["cobblestone", "cobbled_deepslate", "dirt", "netherrack", "stone", "mud", "end_stone", "andesite", "diorite", "granite", "tuff", "sandstone"];
     preferred.iter().map(|b| id(b)).find(|b| count(&ctx.bot, b) > 0).or_else(|| {
         planner::owned_all(&ctx.bot).into_iter().map(|(n, _)| n).find(|n| short(n).ends_with("_planks") || knowledge::is_log(n))

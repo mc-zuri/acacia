@@ -477,6 +477,9 @@ pub async fn farm(ctx: &mut Ctx, spot: [i32; 3], mobs: &[&str], item: &str, n: u
                     match ctx.walk_with(walk_goal, opts).await {
                         Err(e) if e.fatal() => return Err(e),
                         Err(_) => {
+                            // Far under it (fallen to the nether's floor): up by pillar, the way no walk
+                            // finds through the rock.
+                            climb_toward(ctx, goal).await?;
                             ctx.avoid_for(goal, 6000);
                             if spawner.is_some() {
                                 room_walks_failed += 1;
@@ -786,6 +789,7 @@ pub async fn blaze_rods(ctx: &mut Ctx, n: u32) -> SkillResult {
                 Err(e) if e.fatal() => return Err(e),
                 Err(e) => {
                     ctx.say(&format!("to the fortress: {e}; tunnelling"));
+                    climb_toward(ctx, fortress).await?;
                     let spawner_seen = |ctx: &Ctx| !ctx.scan.nearest(ctx.feet(), 64, |b| short(b) == "mob_spawner", |_| false).is_empty();
                     skills::tunnel_toward(ctx, fortress[0], fortress[2], 200, spawner_seen).await?;
                 }
@@ -1130,5 +1134,27 @@ pub async fn walk_hops(ctx: &mut Ctx, gx: i32, gz: i32, found: &dyn Fn(&Ctx) -> 
         if crate::scan::dist2(ctx.feet(), here) < 4 * 4 {
             return Ok(());
         }
+    }
+}
+
+/// Up by pillar to near the height of `goal` when it is more than six over the feet: the way out of the
+/// deeps that no walk finds (fifty blocks under a fortress, in its own tunnel). Not into lava overhead.
+pub async fn climb_toward(ctx: &mut Ctx, goal: [i32; 3]) -> SkillResult {
+    let f = ctx.feet();
+    if goal[1] - f[1] <= 6 || skills::building_block(ctx).is_none() {
+        return Ok(());
+    }
+    let lava_over = (2..=5).any(|d| ctx.bot.block_name([f[0], f[1] + d, f[2]]).is_some_and(|b| b.contains("lava")));
+    if lava_over {
+        return Ok(());
+    }
+    ctx.say(&format!("climbing from {} towards {} (y {})", f[1], goal[1] - 1, goal[1]));
+    match skills::pillar_up(ctx, goal[1] - 1).await {
+        Err(e) if e.fatal() => Err(e),
+        Err(e) => {
+            ctx.note_error(&e);
+            Ok(())
+        }
+        Ok(()) => Ok(()),
     }
 }
