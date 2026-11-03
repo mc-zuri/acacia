@@ -105,6 +105,11 @@ pub fn in_a_cave(ctx: &Ctx, p: [i32; 3]) -> bool {
     if ctx.dimension() != 0 {
         return false;
     }
+    // Where it died lately is as bad (a spawner's zombies under the ground killed it there four times).
+    let dim = ctx.dimension();
+    if ctx.memory.deaths.iter().rev().take(4).any(|d| d.dimension == dim && dist2(d.at, p) < 16 * 16) {
+        return true;
+    }
     // A tree is no cave: its leaves hide the sky and the air between its boughs is many cells.
     let tree = |b: &str| is_log(b) || b.contains("leaves") || b.contains("vine");
     if ctx.bot.block_name(p).is_some_and(tree) {
