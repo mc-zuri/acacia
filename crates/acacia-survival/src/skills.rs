@@ -99,6 +99,31 @@ fn under_water(ctx: &Ctx, p: [i32; 3]) -> bool {
     (1..=12).any(|d| ctx.bot.block_name([p[0], p[1] + d, p[2]]).is_some_and(|b| b.contains("water")))
 }
 
+/// A block that opens on a cave: out of the sky's reach, with a large pocket of air round it (where the
+/// mobs of the dark are). Not to be mined until the player is well geared: it digs its own way to what lies
+/// in the rock instead.
+pub fn in_a_cave(ctx: &Ctx, p: [i32; 3]) -> bool {
+    if ctx.dimension() != 0 || ctx.armored() {
+        return false;
+    }
+    let sky = (1..=24).all(|dy| ctx.bot.block_state([p[0], p[1] + dy, p[2]]).is_none_or(|s| s.is_air() || s.boxes.is_empty()));
+    if sky {
+        return false;
+    }
+    let mut open = 0;
+    for dx in -2..=2 {
+        for dy in -2..=2 {
+            for dz in -2..=2 {
+                if ctx.bot.block_state([p[0] + dx, p[1] + dy, p[2] + dz]).is_some_and(|s| s.is_air()) {
+                    open += 1;
+                }
+            }
+        }
+    }
+    // A tunnel the player dug is a dozen or so cells; a cave many more.
+    open > 30
+}
+
 fn candidates(ctx: &Ctx, pred: fn(&str) -> bool) -> Vec<[i32; 3]> {
     let feet = ctx.feet();
     // The index as it stood when the chunk was read; a block dug since (by the player, a creeper) is
@@ -108,7 +133,8 @@ fn candidates(ctx: &Ctx, pred: fn(&str) -> bool) -> Vec<[i32; 3]> {
         .nearest(feet, MINE_RANGE, pred, |p| ctx.avoided(p))
         .into_iter()
         .map(|(p, _)| p)
-        .filter(|p| ctx.bot.block_name(*p).is_none_or(pred) && !under_water(ctx, *p))
+        .take(64)
+        .filter(|p| ctx.bot.block_name(*p).is_none_or(pred) && !under_water(ctx, *p) && !in_a_cave(ctx, *p))
         .collect();
     if !indexed.is_empty() {
         return indexed;
@@ -118,7 +144,7 @@ fn candidates(ctx: &Ctx, pred: fn(&str) -> bool) -> Vec<[i32; 3]> {
         for dy in -LOCAL_RANGE / 2..=LOCAL_RANGE / 2 {
             for dz in -LOCAL_RANGE..=LOCAL_RANGE {
                 let p = [feet[0] + dx, feet[1] + dy, feet[2] + dz];
-                if ctx.bot.block_name(p).is_some_and(pred) && !ctx.avoided(p) && !under_water(ctx, p) {
+                if ctx.bot.block_name(p).is_some_and(pred) && !ctx.avoided(p) && !under_water(ctx, p) && !in_a_cave(ctx, p) {
                     out.push(p);
                 }
             }

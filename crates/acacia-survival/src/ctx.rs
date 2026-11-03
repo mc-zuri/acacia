@@ -685,7 +685,11 @@ impl Ctx {
             })
             .filter(|e| e.distance_sq(me) < (FIGHT_RANGE + 1.62).powi(2))
             .map(|e| e.runtime_id);
-        // Those that shoot are met before they wear the player down from afar.
+        // Those that shoot are met before they wear the player down from afar; but not by a player in poor
+        // gear: chasing a skeleton about the trees in no armor wore it down to a zombie's blow.
+        if near.is_none() && !self.armored() {
+            return None;
+        }
         near.or_else(|| {
             self.bot
                 .state()
