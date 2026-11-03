@@ -11,6 +11,9 @@ use winit::window::{Window, WindowId};
 
 use super::App;
 
+/// Raw mouse motion beyond this many counts in one event is an absolute position, not a move.
+const ABSOLUTE_MOTION: f64 = 1000.0;
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
@@ -91,7 +94,16 @@ impl ApplicationHandler for App {
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
         if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
-            self.mouse_motion(dx, dy);
+            // winit passes an absolute pointer's coordinates as raw motion: no hand moves the mouse this far at once.
+            if self.absolute_mouse.is_none() && (dx.abs() > ABSOLUTE_MOTION || dy.abs() > ABSOLUTE_MOTION) {
+                self.absolute_mouse = Some(None);
+                tracing::info!(dx, dy, "the mouse reports absolute positions: looking by their changes");
+            }
+            if self.absolute_mouse.is_some() {
+                self.absolute_motion([dx, dy]);
+            } else {
+                self.mouse_motion(dx, dy);
+            }
         }
     }
 

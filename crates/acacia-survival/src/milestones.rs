@@ -245,8 +245,13 @@ async fn wood_end(ctx: &mut Ctx) -> SkillResult {
     base::found(ctx).await?;
     base::build(ctx, Room::Living).await?;
     base::place_chests(ctx, Room::Living).await?;
+    // A table at home (one placed near will do meanwhile).
     if ctx.memory.base.as_ref().is_some_and(|b| b.table.is_none()) {
-        base::place_station(ctx, "minecraft:crafting_table").await?;
+        match base::place_station(ctx, "minecraft:crafting_table").await {
+            Err(e) if e.fatal() => return Err(e),
+            Err(e) => ctx.say(&format!("no table at home yet: {e}")),
+            Ok(()) => {}
+        }
     }
     // Two stacks in the chest, put away as they come (a death loses only what is carried).
     while crate::storage::stored(ctx, "#logs") < 2 * STACK {

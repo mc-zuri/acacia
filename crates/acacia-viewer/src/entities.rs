@@ -129,9 +129,11 @@ impl Feed {
         let uuid = state.player_list.iter().find(|p| p.entity_unique_id == me.unique_entity_id).map(|p| p.uuid);
         let seat = seat_of(bot, me.unique_entity_id, state.riding.seat_offset.as_ref().map(|o| [o.x, o.y, o.z]), state.riding.seat_turn(), true);
         // Seated, the server's position and rotation of the player are stale: the seat and the aim sent are not.
-        let (eyes, (head_yaw, pitch)) = match seat {
-            Some(_) => (DVec3::from(bot.eye_position().map(f64::from)), bot.facing()),
-            None => (DVec3::new(me.position.x.into(), f64::from(me.position.y) + EYE_HEIGHT, me.position.z.into()), (me.yaw, me.pitch)),
+        // A physics bot is where its simulation is: the server's position is only where the server last put it.
+        let (eyes, (head_yaw, pitch)) = match (seat, bot.movement().and_then(|m| m.position())) {
+            (Some(_), _) => (DVec3::from(bot.eye_position().map(f64::from)), bot.facing()),
+            (None, Some([x, y, z])) => (DVec3::new(x.into(), f64::from(y) + EYE_HEIGHT, z.into()), bot.facing()),
+            (None, None) => (DVec3::new(me.position.x.into(), f64::from(me.position.y) + EYE_HEIGHT, me.position.z.into()), (me.yaw, me.pitch)),
         };
         if let Some(instance) = self.player(bot, uuid, eyes - DVec3::Y * EYE_HEIGHT, head_yaw, 1.0) {
             let held = [held_key(bot, state.inventory.held()), held_key(bot, &state.inventory.offhand)];

@@ -96,6 +96,8 @@ pub struct App {
     stats: FrameStats,
     fps: f32,
     grabbed: bool,
+    /// The mouse reports absolute positions (0..65535) as its raw motion, a VM's or a remote desktop's: the last one.
+    absolute_mouse: Option<Option<[f64; 2]>>,
     settings: Settings,
     looks: Looks,
     /// The shown world's block table, for picking.
@@ -162,6 +164,7 @@ impl App {
             input: FlyInput::new(),
             play,
             grabbed: false,
+            absolute_mouse: None,
             settings,
             looks,
             table: None,
@@ -271,6 +274,15 @@ impl App {
         }
         self.count_frame(&stats, now);
         self.stats = stats;
+    }
+
+    /// Looks by an absolute pointer's move since its last position, scaled from 0..65535 to the screen's pixels.
+    fn absolute_motion(&mut self, at: [f64; 2]) {
+        let size = self.window.as_ref().and_then(|w| w.current_monitor()).map_or([1920.0, 1080.0], |m| [f64::from(m.size().width), f64::from(m.size().height)]);
+        if let Some(Some(last)) = self.absolute_mouse {
+            self.mouse_motion((at[0] - last[0]) * size[0] / 65536.0, (at[1] - last[1]) * size[1] / 65536.0);
+        }
+        self.absolute_mouse = Some(Some(at));
     }
 
     fn grab(&mut self, on: bool) {
