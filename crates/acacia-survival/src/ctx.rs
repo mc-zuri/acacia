@@ -367,8 +367,13 @@ impl Ctx {
         }
         // A house near: every night in it, armor or not (in iron, out at night, the mobs of a mountain
         // killed it twice in a row).
-        if !self.sheltering && self.dimension() == 0 && self.is_night() && home_bed {
+        // (Not from the mine shut behind it: the walk home through the dark from its mouth met a spider.)
+        let below = self.memory.mine.as_ref().is_some_and(|m| m.sealed && crate::mine::inside(m, self.feet()) && self.feet()[1] < m.stairs[0][1] - 3);
+        if !self.sheltering && self.dimension() == 0 && self.is_night() && home_bed && !below {
             return Err(SkillError::Interrupted("night"));
+        }
+        if below {
+            return Ok(());
         }
         if self.sheltering || self.dimension() != 0 || !self.is_night() || self.armored() {
             return Ok(());
