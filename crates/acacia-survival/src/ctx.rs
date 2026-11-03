@@ -150,6 +150,8 @@ pub struct Ctx {
     pub stuck: Option<String>,
     /// Mobs a fight gave up on (no way to them, no clear shot), left alone until the tick.
     pub left_alone: HashMap<u64, u64>,
+    /// Out for food: the starving check does not stop it.
+    pub foraging: bool,
     /// Fights begun with each mob, and its health when the first began.
     pub fight_starts: HashMap<u64, (u32, Option<f32>)>,
     /// The last housekeeping (wall time, tick, what it was doing), for the wall-clock watchdog.
@@ -243,6 +245,7 @@ impl Ctx {
             stuck_anchor: ([0; 3], 0, 0),
             stuck: None,
             left_alone: HashMap::new(),
+            foraging: false,
             fight_starts: HashMap::new(),
             last_status: 0,
             status_timing: Default::default(),
@@ -315,6 +318,17 @@ impl Ctx {
     /// `Err(Interrupted)` when the night has come and the player is out under it (not sheltered,
     /// not deep underground), so the work stops for a shelter.
     pub fn night_check(&self) -> SkillResult {
+        // Starving with nothing to eat: the work stops for the food hunt (the runner's), a long mining at 1
+        // food and 3 hp went on otherwise until it died.
+        if !self.sheltering
+            && !self.foraging
+            && self.dimension() == 0
+            && self.bot.state().player.hunger <= 6.0
+            && crate::milestones::food_in_bag(self) == 0
+            && self.memory.reached("food")
+        {
+            return Err(SkillError::Interrupted("hungry"));
+        }
         // At dusk with a bed, wherever it is: to bed as soon as the bed may be slept in, before the night's
         // mobs come (one near and the bed is "not safe").
         let dusk = (12_000..12_800).contains(&self.time_of_day());

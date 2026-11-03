@@ -78,7 +78,10 @@ impl Run {
                 && ctx.alive().is_ok()
             {
                 ctx.say("out of food: hunting more");
-                match crate::milestones::food(ctx).await {
+                ctx.foraging = true;
+                let hunted = crate::milestones::food(ctx).await;
+                ctx.foraging = false;
+                match hunted {
                     Err(SkillError::Disconnected) => return Outcome::Disconnected,
                     Err(e) => {
                         ctx.note_error(&e);
