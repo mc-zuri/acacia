@@ -736,6 +736,18 @@ impl Ctx {
                 return Box::pin(crate::combat::brawl(self, 1200)).await;
             }
         }
+        // Without one (the first days): no fight with several, nor with what shoots or blows up; the
+        // fight's own way is to dig in (crate::combat, bare).
+        if self.dimension() == 0 && !self.sheltering && !self.shield_in_hand() {
+            let foes = crate::combat::foes(self);
+            let many = foes.iter().filter(|f| f.dist < 8.0).count() >= 2;
+            let deadly = foes.iter().any(|f| (f.kind == "creeper" && f.dist < 6.0) || (matches!(f.kind.as_str(), "skeleton" | "stray" | "bogged" | "witch") && f.dist < 12.0));
+            if many || deadly {
+                let tick = self.tick();
+                self.log.collapsed(tick, "dig in", "reflex hostiles (several or deadly, no shield: dig in)");
+                return Box::pin(crate::combat::brawl(self, 2400)).await;
+            }
+        }
         let kind = self.entity(target).map(|e| short(&e.kind).to_owned()).unwrap_or_default();
         let tick = self.tick();
         self.log.collapsed(tick, &format!("fight {kind}"), &format!("reflex hostiles (fight {kind})"));
