@@ -581,6 +581,8 @@ pub async fn branch_mine(ctx: &mut Ctx, source: &MineSource, n: u32, want: Optio
     // for it.)
     let own = match &result {
         Err(SkillError::NoPath(w) | SkillError::Failed(w) | SkillError::Stuck(w)) => !(w.contains("not visible") || w.contains("behind other blocks") || w.contains("out of reach")),
+        // A mine that gives nothing of the stone all round it: its levels done and no way further down.
+        Err(SkillError::NotFound(w)) => w.starts_with("none of it in the mine"),
         _ => false,
     };
     let fails = match ctx.memory.mine.as_mut() {
