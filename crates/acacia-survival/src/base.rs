@@ -223,6 +223,11 @@ pub fn pick_site(ctx: &Ctx) -> Option<[i32; 3]> {
             }
             ys.sort_unstable();
             let median = ys[ys.len() / 2];
+            // Not up a cliff or down a pit from where the player stands (a site 17 over it on a hilltop: no way
+            // up found, the build failed time after time).
+            if (median - feet[1]).abs() > 10 {
+                continue;
+            }
             let rough: i64 = ys.iter().map(|y| i64::from((y - median).abs())).sum();
             let mut logs = 0i64;
             for x in (ox..ox + lx).step_by(2) {
