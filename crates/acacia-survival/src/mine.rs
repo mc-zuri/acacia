@@ -269,6 +269,14 @@ fn entrance(ctx: &Ctx) -> ([i32; 3], Dir) {
 /// The `n`th place round the house a staircase is begun (the first west of it; the next ones off its other
 /// sides, for when one is blocked all round near the top).
 fn entrance_n(ctx: &Ctx, n: u32) -> ([i32; 3], Dir) {
+    // Begun again: where the ground under is whole, looked for first (by a swamp the set places fell in
+    // caves and water four times in 1400 ticks).
+    if n > 0 {
+        let around = crate::base::origin(ctx).filter(|_| crate::base::near_home(ctx, 128)).unwrap_or_else(|| ctx.feet());
+        if let Some(found) = whole_ground(ctx, around) {
+            return found;
+        }
+    }
     const AT: [(i32, i32, Dir); 5] = [(-4, 4, (-1, 0)), (-4, -10, (0, -1)), (crate::base::LENGTH + 3, 4, (1, 0)), (crate::base::LENGTH + 3, -10, (0, -1)), (8, -14, (0, -1))];
     if let Some(o) = crate::base::origin(ctx)
         && crate::base::near_home(ctx, 128)
@@ -731,6 +739,41 @@ async fn mine_levels(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&s
         return Err(SkillError::Failed(format!("the mine gave {got} of {n}")));
     }
     Err(SkillError::NotFound(format!("none of it in the mine (y {y})")))
+}
+
+/// The nearest place 6 to 40 off `around` where the ground is whole 16 down, three wide, along the way
+/// the staircase goes: a staircase there meets no cave, water or sky for its first levels.
+fn whole_ground(ctx: &Ctx, around: [i32; 3]) -> Option<([i32; 3], Dir)> {
+    let mut best: Option<(i32, [i32; 3], Dir)> = None;
+    for dx in (-40..=40).step_by(3) {
+        for dz in (-40..=40).step_by(3) {
+            let d2 = dx * dx + dz * dz;
+            if !(36..=1600).contains(&d2) || best.is_some_and(|(b, _, _)| b <= d2) {
+                continue;
+            }
+            let (x, z) = (around[0] + dx, around[2] + dz);
+            let Some(y) = (-12..=12).rev().map(|dy| around[1] + dy).find(|y| skills::solid(ctx, [x, *y - 1, z]) && !skills::solid(ctx, [x, *y, z])) else { continue };
+            // Not where the base stands.
+            if crate::base::part_of_base(ctx, [x, y - 1, z]) {
+                continue;
+            }
+            for dir in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let whole = (1..=16).all(|i| {
+                    let (cx, cz) = (x + dir.0 * i, z + dir.1 * i);
+                    (-1..=1).all(|side| {
+                        let (sx, sz) = (cx + dir.1 * side, cz + dir.0 * side);
+                        // The step's floor and two under it, its feet and head: under the surface only.
+                        (y - i - 2..=y - i + 1).filter(|cy| *cy < y).all(|cy| matches!(Kind::of(ctx, [sx, cy, sz]), Kind::Solid))
+                    })
+                });
+                if whole {
+                    best = Some((d2, [x, y, z], dir));
+                    break;
+                }
+            }
+        }
+    }
+    best.map(|(_, at, dir)| (at, dir))
 }
 
 /// The mine given up and begun again at the next entrance by the house.
