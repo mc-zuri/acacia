@@ -161,7 +161,7 @@ impl Run {
                 return Outcome::OutOfTicks;
             }
             if no_zombies && ctx.tick() >= zombies_at {
-                zombies_at = ctx.tick() + 100;
+                zombies_at = ctx.tick() + 40;
                 for kind in ["zombie", "zombie_villager_v2", "zombie_villager", "husk", "drowned"] {
                     ctx.bot.client().command(&format!("kill @e[type={kind}]"));
                 }
