@@ -967,6 +967,17 @@ pub fn bed_item(ctx: &Ctx) -> Option<String> {
 /// digs two blocks down, closes the hole over the head and waits for the morning.
 pub async fn shelter(ctx: &mut Ctx) -> SkillResult {
     ctx.sheltering = true;
+    // Home near: the night in its bed (or, the bed not to be slept in, inside the house).
+    if let Some(bed) = crate::base::home_bed(ctx).filter(|_| crate::base::near_home(ctx, HOME_NIGHTS)) {
+        let result = night_at_home(ctx, bed).await;
+        ctx.sheltering = false;
+        match result {
+            Err(e) if e.fatal() => return Err(e),
+            Err(e) => ctx.say(&format!("night: not at home ({e})")),
+            Ok(()) => return Ok(()),
+        }
+        ctx.sheltering = true;
+    }
     let result = match bed_item(ctx).filter(|b| owns(ctx, b)) {
         Some(bed) => match sleep_night(ctx, &bed).await {
             Err(e) if e.fatal() => Err(e),
@@ -980,6 +991,52 @@ pub async fn shelter(ctx: &mut Ctx) -> SkillResult {
     };
     ctx.sheltering = false;
     result
+}
+
+/// How far from home the nights are gone home for.
+pub const HOME_NIGHTS: i32 = 96;
+
+/// The night at home: in through the door, into the bed when it takes a sleeper, until the morning; the
+/// bed not to be slept in (mobs near), the night waited out inside.
+async fn night_at_home(ctx: &mut Ctx, bed: [i32; 3]) -> SkillResult {
+    ctx.doing = "home for the night".into();
+    let mut opts = crate::ctx::walk_opts();
+    opts.give_up_ticks = Some(1200);
+    ctx.walk_with(Goal::Near([bed[0], bed[1], bed[2] - 1], 1.0), opts).await?;
+    for _ in 0..120 {
+        if (12_560..23_400).contains(&ctx.time_of_day()) {
+            break;
+        }
+        if let Some(target) = ctx.threat() {
+            ctx.fight(target).await?;
+        }
+        ctx.wait(20).await?;
+    }
+    let slept = crate::ctx::bounded(ctx.bot.sleep(bed)).await;
+    match &slept {
+        Ok(()) => ctx.say(&format!("night: asleep at home ({} {} {})", bed[0], bed[1], bed[2])),
+        Err(e) => ctx.say(&format!("night: at home, not asleep ({e})")),
+    }
+    let mut waited = 0;
+    while ctx.time_of_day() >= 12_000 && waited < 12_000 {
+        if slept.is_err() {
+            if let Some(target) = ctx.threat() {
+                ctx.fight(target).await?;
+            }
+            // Back in, if a fight took the player out.
+            if !crate::base::inside(ctx) {
+                let _ = ctx.walk_with(Goal::Near([bed[0], bed[1], bed[2] - 1], 1.0), crate::ctx::walk_opts()).await;
+            }
+        }
+        ctx.wait(20).await?;
+        waited += 20;
+    }
+    if slept.is_ok() {
+        let _ = crate::ctx::bounded(ctx.bot.wake()).await;
+    }
+    ctx.progress.progressed(ctx.tick());
+    ctx.say("morning: up at home");
+    Ok(())
 }
 
 async fn sleep_night(ctx: &mut Ctx, bed: &str) -> SkillResult {
@@ -1292,6 +1349,62 @@ pub async fn hunt(ctx: &mut Ctx, mobs: &[&str], item: &str, n: u32) -> SkillResu
         if kills > n * 4 + 8 {
             return Err(SkillError::Failed(format!("{kills} kills and still short of {}", short(&item))));
         }
+    }
+    Ok(())
+}
+
+/// Shears sheep (of a wool's colour) for `n` more of that wool: each sheep sheared once, its wool picked
+/// up; the sheep lives on and grows it again.
+pub async fn shear(ctx: &mut Ctx, item: &str, n: u32) -> SkillResult {
+    use acacia_client::proto::types::MetadataFlags1;
+    let item = id(item);
+    let colour = wool_colour(&item);
+    let start = count(&ctx.bot, &item);
+    let mut tries = 0;
+    while count(&ctx.bot, &item) < start + n {
+        tries += 1;
+        if tries > n * 3 + 6 {
+            return Err(SkillError::Failed(format!("sheared {} of {n} {}", count(&ctx.bot, &item) - start, short(&item))));
+        }
+        ctx.alive()?;
+        let me = ctx.me();
+        let target = ctx
+            .bot
+            .state()
+            .entities
+            .nearest(&me, |e| {
+                short(&e.kind) == "sheep"
+                    && e.distance_sq(&me) < 64.0 * 64.0
+                    && !ctx.is_left_alone(e.runtime_id)
+                    && !e.metadata.flags().contains(MetadataFlags1::SHEARED)
+                    && !e.metadata.flags().contains(MetadataFlags1::BABY)
+                    && colour.is_none_or(|c| e.metadata.color() == c)
+            })
+            .map(|e| (e.runtime_id, e.feet()));
+        let Some((target, at)) = target else {
+            return Err(SkillError::NotFound(format!("no sheep to shear for {}", short(&item))));
+        };
+        if count(&ctx.bot, "minecraft:shears") == 0 {
+            planner::obtain(ctx, "minecraft:shears", 1).await?;
+        }
+        ctx.doing = format!("shear a sheep for {}", short(&item));
+        let mut opts = crate::ctx::walk_opts();
+        opts.give_up_ticks = Some(200);
+        match ctx.walk_with(Goal::Near([at.x.floor() as i32, at.y.floor() as i32, at.z.floor() as i32], 2.0), opts).await {
+            Err(e) if e.fatal() => return Err(e),
+            _ => {}
+        }
+        hold(ctx, "minecraft:shears").await?;
+        match crate::ctx::bounded(ctx.bot.interact_entity(target)).await {
+            Ok(()) => {
+                ctx.wait(6).await?;
+                let p = ctx.entity(target).map(|e| e.feet()).unwrap_or(at);
+                collect(ctx, [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32]).await?;
+            }
+            Err(e) => tracing::debug!(target, %e, "shearing refused"),
+        }
+        // Sheared or not, this one is done with (the flag may come late).
+        ctx.leave_alone(target);
     }
     Ok(())
 }

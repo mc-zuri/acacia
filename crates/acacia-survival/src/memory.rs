@@ -98,6 +98,9 @@ pub struct Memory {
     /// without one.
     #[serde(default)]
     pub no_shield: bool,
+    /// Where the player first stood (the world's spawn).
+    #[serde(default)]
+    pub spawn: Option<[i32; 3]>,
     /// The home base: its house, storage, farms.
     #[serde(default)]
     pub base: Option<Base>,

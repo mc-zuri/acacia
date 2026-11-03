@@ -117,6 +117,22 @@ pub fn obtain_what<'a>(ctx: &'a mut Ctx, what: &'a str, n: u32) -> Boxed<'a> {
     Box::pin(obtain_need(ctx, need, n, 0))
 }
 
+/// Gathers `n` more of an item or `#tag` for stock: mined, crafted or hunted, not taken out of the storage.
+pub async fn gather(ctx: &mut Ctx, what: &str, n: u32) -> SkillResult {
+    let what = match what.strip_prefix('#') {
+        Some(tag) => format!("#{}", short(tag)),
+        None => id(what),
+    };
+    let target = match what.strip_prefix('#') {
+        Some(tag) => count_tag(&ctx.bot, &id(tag)),
+        None => count(&ctx.bot, &what),
+    } + n;
+    let before = ctx.gathering.replace(what.clone());
+    let result = obtain_what(ctx, &what, target).await;
+    ctx.gathering = before;
+    result
+}
+
 /// Whether a name (`minecraft:oak_log`) is of a tag (`minecraft:logs`), by the recipe tables or the
 /// known fallbacks.
 pub fn of_tag(tag: &str, name: &str) -> bool {
@@ -173,6 +189,18 @@ fn obtain_need<'a>(ctx: &'a mut Ctx, need: Need, n: u32, depth: u32) -> Boxed<'a
 
 /// One way towards `missing` more of `need`.
 async fn step_for(ctx: &mut Ctx, need: &Need, missing: u32, depth: u32) -> SkillResult {
+    // From the storage at home, when it holds some (and this is not what is gathered to fill it).
+    let what = match need {
+        Need::Item(i) => i.clone(),
+        Need::Tag(t) => format!("#{}", short(t)),
+    };
+    if ctx.gathering.as_deref() != Some(what.as_str()) && crate::storage::reachable(ctx) && crate::storage::stored(ctx, &what) > 0 {
+        match crate::storage::withdraw(ctx, &what, missing).await {
+            Ok(()) => return Ok(()),
+            Err(e) if e.fatal() => return Err(e),
+            Err(e) => ctx.note_error(&e),
+        }
+    }
     let item = match need {
         Need::Tag(tag) => return obtain_tag(ctx, tag, missing, depth).await,
         Need::Item(item) => item.clone(),
@@ -204,6 +232,14 @@ async fn step_for(ctx: &mut Ctx, need: &Need, missing: u32, depth: u32) -> Skill
         obtain_need(ctx, if is_log(&input) { Need::Tag("minecraft:logs".into()) } else { Need::Item(input.clone()) }, missing, depth + 1).await?;
         let input = if is_log(&input) { any_log(&ctx.bot).unwrap_or(input) } else { input };
         return skills::smelt(ctx, &input, missing).await;
+    }
+    // Wool shorn where there are shears (or the iron for them): the sheep lives on.
+    if short(&item).ends_with("_wool") && (count(&ctx.bot, "minecraft:shears") > 0 || count(&ctx.bot, "minecraft:iron_ingot") >= 2) {
+        match skills::shear(ctx, &item, missing).await {
+            Err(e) if e.fatal() => return Err(e),
+            Err(e) => ctx.note_error(&e),
+            Ok(()) => return Ok(()),
+        }
     }
     // Mob drops are hunted before any recipe is tried: wool's recipes go round in circles (dye).
     if let Some(mobs) = mob_source(&item) {

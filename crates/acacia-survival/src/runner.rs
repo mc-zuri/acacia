@@ -60,11 +60,15 @@ impl Run {
         let mut failures: std::collections::HashMap<String, u32> = Default::default();
         let mut deferred: std::collections::HashMap<String, u64> = Default::default();
         let mut upkeep_at = 0u64;
+        let mut deposit_due = false;
+        let (mut harvest_at, mut breed_at) = (0u64, 0u64);
+        if ctx.memory.spawn.is_none() && ctx.dimension() == crate::nether::OVERWORLD {
+            ctx.memory.spawn = Some(ctx.feet());
+        }
         let mut deaths_in_a_row = 0;
         let mut marks_at_death = 0;
         let mut working_on = String::new();
         let (mut last_tick, mut still) = (u64::MAX, 0u32);
-        let mut bed_retry_at = 0u64;
         loop {
             // A round that let no tick pass, again and again, is a loop: let time pass.
             if ctx.tick() == last_tick {
@@ -107,26 +111,6 @@ impl Run {
                 }
                 continue;
             }
-            // The bed gone at a death (it is carried, set down each night): another made by day, before the
-            // milestone's work, so the nights are slept through and not fought.
-            if ctx.dimension() == crate::nether::OVERWORLD
-                && ctx.memory.reached("bed")
-                && !ctx.is_night()
-                && skills::bed_item(ctx).is_none_or(|b| !skills::owns(ctx, &b))
-                && ctx.alive().is_ok()
-                && ctx.tick() >= bed_retry_at
-            {
-                ctx.say("the bed was lost: making another");
-                match crate::milestones::bed(ctx).await {
-                    Err(SkillError::Disconnected) => return Outcome::Disconnected,
-                    Err(e) => {
-                        ctx.note_error(&e);
-                        bed_retry_at = ctx.tick() + 6000;
-                    }
-                    Ok(()) => {}
-                }
-                continue;
-            }
             if ctx.tick() - start_tick > self.max_ticks {
                 ctx.say(&format!("out of ticks ({})", self.max_ticks));
                 return Outcome::OutOfTicks;
@@ -157,12 +141,18 @@ impl Run {
                 let mut pending = false;
                 for p in m.phases {
                     let key = p.key(m);
+                    // An optional phase is a thing kept (the bed): lost, it is had again.
+                    if p.optional && ctx.memory.reached(&key) && !(p.done)(ctx) && ctx.alive().is_ok() {
+                        ctx.memory.reached.retain(|r| *r != key);
+                        ctx.say(&format!("{key} lost: to be had again"));
+                    }
                     if ctx.memory.reached(&key) || (milestone_reached && !p.optional) {
                         continue;
                     }
                     if (p.done)(ctx) {
                         ctx.memory.reached.push(key.clone());
                         self.mark(ctx, &key, start_tick, started);
+                        deposit_due = true;
                         deaths_in_a_row = 0;
                         ctx.memory.save(memory_path);
                         continue;
@@ -195,13 +185,40 @@ impl Run {
             if ctx.memory.reached(&self.until) {
                 return Outcome::Reached;
             }
+            // The field ripe (or the animals near ready to breed) and the player at home by day: tended.
+            if crate::farm::has_field(ctx) && crate::base::near_home(ctx, 64) && !ctx.is_night() && ctx.alive().is_ok() {
+                if ctx.tick() >= harvest_at && !crate::farm::ripe(ctx).is_empty() {
+                    harvest_at = ctx.tick() + crate::farm::HARVEST_EVERY;
+                    match crate::farm::harvest(ctx).await {
+                        Err(SkillError::Disconnected) => return Outcome::Disconnected,
+                        Err(e) => ctx.note_error(&e),
+                        Ok(()) => {}
+                    }
+                    deposit_due = true;
+                } else if ctx.tick() >= breed_at {
+                    breed_at = ctx.tick() + crate::farm::BREED_EVERY;
+                    match crate::farm::breed(ctx).await {
+                        Err(SkillError::Disconnected) => return Outcome::Disconnected,
+                        Err(e) => ctx.note_error(&e),
+                        Ok(()) => {}
+                    }
+                }
+            }
+            // At home with a bag to empty (full, or a phase just reached): the surplus put away.
+            if (deposit_due || crate::storage::bag_full(ctx)) && crate::base::near_home(ctx, 48) && ctx.alive().is_ok() && ctx.memory.base.as_ref().is_some_and(|b| !b.chests.is_empty()) {
+                deposit_due = false;
+                match crate::storage::deposit(ctx).await {
+                    Err(SkillError::Disconnected) => return Outcome::Disconnected,
+                    Err(e) => ctx.note_error(&e),
+                    Ok(()) => {}
+                }
+            }
             // Stock fallen under a reached phase's low mark: fetched up to its high mark first, one a round.
             if ctx.tick() >= upkeep_at && ctx.dimension() == crate::nether::OVERWORLD && !ctx.is_night() && ctx.alive().is_ok() {
                 upkeep_at = ctx.tick() + UPKEEP_EVERY;
                 if let Some((what, have, high)) = crate::milestones::shortfalls(ctx).into_iter().next() {
                     ctx.say(&format!("restock {} {have} → {high}", what.trim_start_matches('#')));
-                    let stored = crate::storage::stored(ctx, what);
-                    match crate::planner::obtain_what(ctx, what, high.saturating_sub(stored)).await {
+                    match crate::milestones::stock_up(ctx, what, high).await {
                         Err(SkillError::Disconnected) => return Outcome::Disconnected,
                         Err(SkillError::Stuck(_)) => unstick(ctx).await,
                         Err(e) => {
@@ -337,12 +354,25 @@ async fn recover(ctx: &mut Ctx) -> bool {
     }
     ctx.memory.deaths.push(Death { tick, at, dimension, cause: cause.clone() });
     let _ = ctx.wait(20).await;
+    // Back at home: what the storage keeps taken out first, so nothing is begun again from nothing.
+    if crate::storage::reachable(ctx) {
+        match crate::storage::reequip(ctx).await {
+            Err(SkillError::Disconnected) => return false,
+            Err(e) => ctx.note_error(&e),
+            Ok(()) => {}
+        }
+    }
     // Back at the bed with nothing, at night or among mobs: into the ground at once and up again in the
     // morning (the mobs round the bed killed it four times in a thousand ticks, twelve deaths in a row).
     let threatened = ctx.threat().is_some() || ctx.bot.state().entities.iter().any(|e| is_hostile(&e.kind) && e.distance_sq(&ctx.me()) < 16.0 * 16.0);
-    if ctx.dimension() == crate::nether::OVERWORLD && (ctx.is_night() || threatened) {
+    // (Not in the house: its walls keep them out, and a hole in its floor would let them in.)
+    if ctx.dimension() == crate::nether::OVERWORLD && (ctx.is_night() || threatened) && !crate::base::inside(ctx) {
         ctx.say("respawned among the mobs: into the ground until they are gone");
-        let done = |ctx: &Ctx| !ctx.is_night() && !ctx.bot.state().entities.iter().any(|e| is_hostile(&e.kind) && e.distance_sq(&ctx.me()) < 12.0 * 12.0);
+        // Up by day once they are gone, or a while into the morning anyway (a mob that does not burn,
+        // in the shade of a swamp, stood by the hole for a whole day).
+        let done = |ctx: &Ctx| {
+            !ctx.is_night() && ((1500..12_000).contains(&ctx.time_of_day()) || !ctx.bot.state().entities.iter().any(|e| is_hostile(&e.kind) && e.distance_sq(&ctx.me()) < 12.0 * 12.0))
+        };
         match skills::hole_until(ctx, "dug in after a death", done, 600).await {
             Err(SkillError::Disconnected) => return false,
             _ => {}

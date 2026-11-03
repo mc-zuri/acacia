@@ -152,6 +152,8 @@ pub struct Ctx {
     pub left_alone: HashMap<u64, u64>,
     /// Out for food: the starving check does not stop it.
     pub foraging: bool,
+    /// What is being gathered for stock (`#logs`): not taken out of the storage it is meant to fill.
+    pub gathering: Option<String>,
     /// Fights begun with each mob, and its health when the first began.
     pub fight_starts: HashMap<u64, (u32, Option<f32>)>,
     /// The last housekeeping (wall time, tick, what it was doing), for the wall-clock watchdog.
@@ -246,6 +248,7 @@ impl Ctx {
             stuck: None,
             left_alone: HashMap::new(),
             foraging: false,
+            gathering: None,
             fight_starts: HashMap::new(),
             last_status: 0,
             status_timing: Default::default(),
@@ -332,7 +335,8 @@ impl Ctx {
         // At dusk with a bed, wherever it is: to bed as soon as the bed may be slept in, before the night's
         // mobs come (one near and the bed is "not safe").
         let dusk = (12_000..12_800).contains(&self.time_of_day());
-        if !self.sheltering && self.dimension() == 0 && dusk && crate::skills::bed_item(self).is_some_and(|b| crate::skills::owns(self, &b)) {
+        let home_bed = crate::base::home_bed(self).is_some() && crate::base::near_home(self, crate::skills::HOME_NIGHTS);
+        if !self.sheltering && self.dimension() == 0 && dusk && (home_bed || crate::skills::bed_item(self).is_some_and(|b| crate::skills::owns(self, &b))) {
             return Err(SkillError::Interrupted("night"));
         }
         if self.sheltering || self.dimension() != 0 || !self.is_night() || self.armored() {
@@ -837,6 +841,12 @@ impl Ctx {
     }
 
     /// A mob a fight gave up on a little while ago.
+    /// An entity let be a while (a sheep sheared: its wool grows back).
+    pub fn leave_alone(&mut self, id: u64) {
+        let until = self.tick() + 6000;
+        self.left_alone.insert(id, until);
+    }
+
     pub fn is_left_alone(&self, id: u64) -> bool {
         self.left_alone.get(&id).is_some_and(|until| *until > self.tick())
     }

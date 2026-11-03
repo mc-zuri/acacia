@@ -116,7 +116,7 @@ async fn play(server: &mut Server, options: &SessionOptions, name: &str, dir: Pa
     ctx.bot.wait_ticks(20).await.map_err(|e| e.to_string())?;
     // The late stages play their own step: a death gives the kit again (into the End for the dragon).
     if matches!(options.stage.id, "nether" | "eyes" | "dragon") {
-        ctx.after_death = kit_commands(options.stage.kit);
+        ctx.after_death = kit_commands(options.stage.kit).into_iter().filter(|c| !c.starts_with("@base")).collect();
     }
     ctx.scan.poll(&ctx.bot);
     if !options.stage.kit.is_empty() {
@@ -161,6 +161,12 @@ pub async fn kit_step(ctx: &mut Ctx, command: &str) -> Result<(), crate::ctx::Sk
             && let Err(e) = ctx.bot.select_hotbar(slot)
         {
             tracing::warn!(slot, error = %e, "kit: could not select the slot");
+        }
+    } else if let Some(level) = command.strip_prefix("@base ") {
+        match crate::base::base_kit(ctx, level.trim()).await {
+            Err(e) if e.fatal() => return Err(e),
+            Err(e) => ctx.say(&format!("kit: no base: {e}")),
+            Ok(()) => {}
         }
     } else if command == "@enchant" {
         match crate::skills::enchant_gear(ctx).await {

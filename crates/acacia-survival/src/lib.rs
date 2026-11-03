@@ -1,7 +1,9 @@
 //! A rule-based survival player on acacia-bot (docs/survival.md), and the lockstep BDS instances it
 //! plays on.
 
+pub mod base;
 pub mod ctx;
+pub mod farm;
 pub mod end;
 pub mod knowledge;
 pub mod memory;

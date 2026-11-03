@@ -7,6 +7,7 @@ use std::pin::Pin;
 use crate::ctx::{Ctx, SkillError, SkillResult};
 use crate::knowledge::{self, DIAMOND, IRON, STONE, WOOD, cooked_of, food_points, short};
 use crate::planner::{self, best_tier, count, owned_all};
+use crate::base::{self, Room};
 use crate::skills;
 
 pub type Work = for<'a> fn(&'a mut Ctx) -> Pin<Box<dyn Future<Output = SkillResult> + 'a>>;
@@ -76,6 +77,13 @@ pub static MILESTONES: [Milestone; 9] = [
         phases: &[
             phase("early", "10 logs", |c| logs(c) >= 10, |c| Box::pin(obtain_logs(c, 10)), &[]),
             phase("mid", "3 wooden pickaxes, 3 wooden axes, a crafting table, 32 logs", wood_mid_done, |c| Box::pin(wood_mid(c)), &[Stock { what: "#logs", low: 16, high: 32 }]),
+            phase(
+                "end",
+                "home founded, its living room built, a chest in it holding 2 stacks of logs",
+                wood_end_done,
+                |c| Box::pin(wood_end(c)),
+                &[Stock { what: "#logs", low: 2 * STACK, high: 2 * STACK + 32 }],
+            ),
         ],
     },
     Milestone {
@@ -85,22 +93,34 @@ pub static MILESTONES: [Milestone; 9] = [
             phase("early", "stone pickaxe, sword, axe and shovel, and a furnace", stone_done, |c| Box::pin(stone(c)), &[]),
             phase(
                 "mid",
-                "a stack of cobblestone, 2 spare stone pickaxes",
+                "the storage room built, 2 to 4 stacks of stone and of logs in it, 2 spare stone pickaxes",
                 stone_mid_done,
                 |c| Box::pin(stone_mid(c)),
-                &[Stock { what: "#stone_tool_materials", low: 32, high: STACK }, Stock { what: "#logs", low: 16, high: 32 }],
+                &[Stock { what: "#stone_tool_materials", low: 2 * STACK, high: 4 * STACK }, Stock { what: "#logs", low: 2 * STACK, high: 4 * STACK }],
             ),
+            phase("end", "the house lit, its door hung, the table and furnace in it", stone_end_done, |c| Box::pin(stone_end(c)), &[]),
         ],
     },
     Milestone {
         id: "food",
         title: "food in the bag",
-        phases: &[phase("early", "40 food points in the bag", food_done, |c| Box::pin(food(c)), &[])],
+        phases: &[
+            phase("early", "40 food points in the bag", food_done, |c| Box::pin(food(c)), &[]),
+            Phase {
+                id: "mid",
+                title: "a wheat field by the house (once there is water for it)",
+                done: crate::farm::has_field,
+                work: |c| Box::pin(crate::farm::make_field(c)),
+                optional: true,
+                available: |c| base::built(c, Room::Living) && crate::farm::can_water(c) && base::near_home(c, 128),
+                stock: &[],
+            },
+        ],
     },
     Milestone {
         id: "bed",
         title: "a bed to sleep the nights through",
-        phases: &[Phase { id: "early", title: "a bed", done: bed_done, work: |c| Box::pin(bed(c)), optional: true, available: always, stock: &[] }],
+        phases: &[Phase { id: "early", title: "a bed (at home once the house stands)", done: bed_done, work: |c| Box::pin(bed(c)), optional: true, available: bed_available, stock: &[] }],
     },
     Milestone {
         id: "iron",
@@ -119,7 +139,17 @@ pub static MILESTONES: [Milestone; 9] = [
     Milestone {
         id: "diamonds",
         title: "a diamond pickaxe and sword",
-        phases: &[phase("early", "a diamond pickaxe and sword", diamonds_done, |c| Box::pin(diamonds(c)), &[])],
+        phases: &[
+            phase("early", "a diamond pickaxe and sword", diamonds_done, |c| Box::pin(diamonds(c)), &[]),
+            phase(
+                "mid",
+                "for the enchanting table: 4 obsidian, 2 diamonds, 16 lapis",
+                diamonds_mid_done,
+                |c| Box::pin(diamonds_mid(c)),
+                &[Stock { what: "minecraft:lapis_lazuli", low: 8, high: 32 }],
+            ),
+            phase("end", "the enchanting room: its table in a ring of 15 bookshelves, the gear enchanted", diamonds_end_done, |c| Box::pin(diamonds_end(c)), &[]),
+        ],
     },
     Milestone {
         id: "nether",
@@ -148,8 +178,16 @@ fn logs(ctx: &Ctx) -> u32 {
 }
 
 async fn obtain_logs(ctx: &mut Ctx, n: u32) -> SkillResult {
-    let stored = crate::storage::stored(ctx, "#logs");
-    planner::obtain_what(ctx, "#logs", n.saturating_sub(stored)).await
+    stock_up(ctx, "#logs", n).await
+}
+
+/// More of an item or `#tag` gathered until the bag and the storage hold `target`.
+pub async fn stock_up(ctx: &mut Ctx, what: &str, target: u32) -> SkillResult {
+    let have = stock_count(ctx, what);
+    if have >= target {
+        return Ok(());
+    }
+    planner::gather(ctx, what, target - have).await
 }
 
 /// Tools of a kind at a tier or better, in the bag and stored.
@@ -183,14 +221,63 @@ async fn wood_mid(ctx: &mut Ctx) -> SkillResult {
     obtain_logs(ctx, 32).await
 }
 
+/// Whether the storage room stands with its chests.
+fn storage_room(ctx: &Ctx) -> bool {
+    base::built(ctx, Room::Storage) && ctx.memory.base.as_ref().is_some_and(|b| b.chests.len() > 1)
+}
+
+fn wood_end_done(ctx: &Ctx) -> bool {
+    base::built(ctx, Room::Living) && ctx.memory.base.as_ref().is_some_and(|b| !b.chests.is_empty()) && crate::storage::stored(ctx, "#logs") >= 2 * STACK
+}
+
+async fn wood_end(ctx: &mut Ctx) -> SkillResult {
+    base::found(ctx).await?;
+    base::build(ctx, Room::Living).await?;
+    base::place_chests(ctx, Room::Living).await?;
+    if ctx.memory.base.as_ref().is_some_and(|b| b.table.is_none()) {
+        base::place_station(ctx, "minecraft:crafting_table").await?;
+    }
+    // Two stacks in the chest, a few kept in the bag.
+    stock_up(ctx, "#logs", 2 * STACK + 16).await?;
+    crate::storage::deposit(ctx).await
+}
+
 fn stone_mid_done(ctx: &Ctx) -> bool {
-    tools(ctx, "pickaxe", STONE) >= 3 && stock_count(ctx, "#stone_tool_materials") >= STACK
+    storage_room(ctx) && tools(ctx, "pickaxe", STONE) >= 3 && crate::storage::stored(ctx, "#stone_tool_materials") >= 2 * STACK && crate::storage::stored(ctx, "#logs") >= 2 * STACK
 }
 
 async fn stone_mid(ctx: &mut Ctx) -> SkillResult {
+    base::found(ctx).await?;
+    base::build(ctx, Room::Storage).await?;
+    base::place_chests(ctx, Room::Storage).await?;
     spares(ctx, "pickaxe", STONE, 3).await?;
-    let stored = crate::storage::stored(ctx, "#stone_tool_materials");
-    planner::obtain_what(ctx, "#stone_tool_materials", STACK.saturating_sub(stored)).await
+    for what in ["#stone_tool_materials", "#logs"] {
+        stock_up(ctx, what, 2 * STACK + 64).await?;
+        crate::storage::deposit(ctx).await?;
+    }
+    Ok(())
+}
+
+fn stone_end_done(ctx: &Ctx) -> bool {
+    base::lit(ctx, Room::Living) && base::lit(ctx, Room::Storage) && ctx.memory.base.as_ref().is_some_and(|b| b.table.is_some() && b.furnace.is_some())
+}
+
+async fn stone_end(ctx: &mut Ctx) -> SkillResult {
+    if ctx.memory.base.as_ref().is_some_and(|b| b.furnace.is_none()) {
+        base::place_station(ctx, "minecraft:furnace").await?;
+    }
+    if ctx.memory.base.as_ref().is_some_and(|b| b.table.is_none()) {
+        base::place_station(ctx, "minecraft:crafting_table").await?;
+    }
+    base::light(ctx, Room::Living).await?;
+    base::light(ctx, Room::Storage).await?;
+    // A door keeps the zombies out; without one the house still stands.
+    match base::hang_door(ctx).await {
+        Err(e) if e.fatal() => return Err(e),
+        Err(e) => ctx.say(&format!("no door: {e}")),
+        Ok(()) => {}
+    }
+    Ok(())
 }
 
 fn iron_mid_done(ctx: &Ctx) -> bool {
@@ -203,8 +290,7 @@ async fn iron_mid(ctx: &mut Ctx) -> SkillResult {
         planner::obtain(ctx, "minecraft:shears", 1).await?;
     }
     for what in ["minecraft:iron_ingot", "#coals"] {
-        let stored = crate::storage::stored(ctx, what);
-        planner::obtain_what(ctx, what, 16u32.saturating_sub(stored)).await?;
+        stock_up(ctx, what, 16).await?;
     }
     Ok(())
 }
@@ -351,13 +437,35 @@ pub async fn cook(ctx: &mut Ctx) -> SkillResult {
     Ok(())
 }
 
+/// A bed slept in: the one at home once the house stands, else one in the bag.
 fn bed_done(ctx: &Ctx) -> bool {
+    if base::built(ctx, Room::Living) {
+        base::home_bed(ctx).is_some()
+    } else {
+        skills::bed_item(ctx).is_some_and(|b| skills::owns(ctx, &b))
+    }
+}
+
+/// A bed is had for the asking: one in the bag, wool for it, or white sheep in sight.
+fn bed_available(ctx: &Ctx) -> bool {
+    if ctx.dimension() != crate::nether::OVERWORLD {
+        return false;
+    }
+    let me = ctx.me();
     skills::bed_item(ctx).is_some_and(|b| skills::owns(ctx, &b))
+        || stock_count(ctx, "minecraft:white_wool") >= 3
+        || ctx.bot.state().entities.nearest(&me, |e| short(&e.kind) == "sheep" && e.metadata.color() == 0 && e.distance_sq(&me) < 48.0 * 48.0 && !ctx.is_left_alone(e.runtime_id)).is_some()
 }
 
 pub async fn bed(ctx: &mut Ctx) -> SkillResult {
     let item = skills::bed_item(ctx).ok_or_else(|| SkillError::NotFound("no bed item on this server".into()))?;
-    planner::obtain(ctx, &item, 1).await
+    if !skills::owns(ctx, &item) {
+        planner::obtain(ctx, &item, 1).await?;
+    }
+    if base::built(ctx, Room::Living) {
+        base::place_home_bed(ctx).await?;
+    }
+    Ok(())
 }
 
 const IRON_GEAR: [&str; 8] = ["iron_pickaxe", "iron_sword", "iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots", "shield", "bucket"];
@@ -410,6 +518,35 @@ async fn diamonds(ctx: &mut Ctx) -> SkillResult {
         planner::obtain(ctx, "diamond_sword", 1).await?;
     }
     Ok(())
+}
+
+fn diamonds_mid_done(ctx: &Ctx) -> bool {
+    (base::enchanting_ready(ctx) || (stock_count(ctx, "minecraft:obsidian") >= 4 && stock_count(ctx, "minecraft:diamond") >= 2)) && stock_count(ctx, "minecraft:lapis_lazuli") >= 16
+}
+
+async fn diamonds_mid(ctx: &mut Ctx) -> SkillResult {
+    if !base::enchanting_ready(ctx) {
+        stock_up(ctx, "minecraft:obsidian", 4).await?;
+        stock_up(ctx, "minecraft:diamond", 2).await?;
+    }
+    stock_up(ctx, "minecraft:lapis_lazuli", 16).await
+}
+
+fn diamonds_end_done(ctx: &Ctx) -> bool {
+    base::built(ctx, Room::Enchanting) && base::enchanting_ready(ctx)
+}
+
+async fn diamonds_end(ctx: &mut Ctx) -> SkillResult {
+    base::build(ctx, Room::Enchanting).await?;
+    base::light(ctx, Room::Enchanting).await?;
+    base::furnish_enchanting(ctx).await?;
+    // At the table: what the levels allow enchanted now (more as they grow).
+    let at = base::spot(base::origin(ctx).expect("a home"), "enchanting_table").expect("a spot");
+    let _ = ctx.walk(acacia_bot::pathfind::Goal::Near(at, 2.0)).await;
+    if crate::planner::count(&ctx.bot, "minecraft:lapis_lazuli") == 0 {
+        let _ = crate::storage::withdraw(ctx, "minecraft:lapis_lazuli", 16).await;
+    }
+    skills::enchant_gear(ctx).await
 }
 
 /// A short list of what the bag holds, for the milestone lines.
