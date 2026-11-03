@@ -1561,7 +1561,9 @@ mod tests {
 /// finds no way out of a spot that plainly has one. Returns whether the player moved off its cell.
 pub async fn nudge(ctx: &mut Ctx) -> SkillResult<bool> {
     let f = ctx.feet();
-    let open = |ctx: &Ctx, p: [i32; 3]| !solid(ctx, p) && !solid(ctx, [p[0], p[1] + 1, p[2]]) && !ctx.bot.block_name(p).is_some_and(|b| b.contains("lava"));
+    // (A snow layer, grass, leaf litter count as open: they are walked through or onto.)
+    let clear = |ctx: &Ctx, p: [i32; 3]| !solid(ctx, p) || replaceable(ctx, p);
+    let open = |ctx: &Ctx, p: [i32; 3]| clear(ctx, p) && clear(ctx, [p[0], p[1] + 1, p[2]]) && !ctx.bot.block_name(p).is_some_and(|b| b.contains("lava"));
     let mut way = None;
     for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
         let side = [f[0] + dx, f[1], f[2] + dz];
@@ -1574,7 +1576,7 @@ pub async fn nudge(ctx: &mut Ctx) -> SkillResult<bool> {
         if open(ctx, side) && (2..=5).any(|d| solid(ctx, [side[0], side[1] - d, side[2]])) && !(1..=5).any(|d| ctx.bot.block_name([side[0], side[1] - d, side[2]]).is_some_and(|b| b.contains("lava"))) {
             way = way.or(Some((side, false)));
         }
-        if solid(ctx, side) && open(ctx, up) && !solid(ctx, [f[0], f[1] + 2, f[2]]) {
+        if solid(ctx, side) && !replaceable(ctx, side) && open(ctx, up) && clear(ctx, [f[0], f[1] + 2, f[2]]) {
             way = way.or(Some((up, true)));
         }
     }
