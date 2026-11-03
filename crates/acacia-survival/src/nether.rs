@@ -682,6 +682,13 @@ pub async fn shoot(ctx: &mut Ctx, target: u64) -> SkillResult {
     hold(ctx, "bow").await?;
     ctx.bot.use_item();
     for tick in 0..22 {
+        // Something coming at the player while it draws (an arrow, a mob near, a creeper): the draw
+        // given up, the shield up again (the fight goes on from there).
+        if ctx.guarded_draw && crate::combat::draw_threatened(ctx) {
+            ctx.bot.release_item();
+            ctx.step().await?;
+            return Ok(());
+        }
         let Some(e) = ctx.entity(target) else { break };
         let (p, v) = (e.position.clone(), e.velocity.clone());
         let middle = aim_height(short(&e.kind));

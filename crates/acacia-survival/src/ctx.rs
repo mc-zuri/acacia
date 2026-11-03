@@ -165,6 +165,8 @@ pub struct Ctx {
     pub after_death: Vec<String>,
     /// Aim corrections learnt per target (blocks added to the aim's height), from where its arrows went.
     pub aim_bias: HashMap<u64, f32>,
+    /// In a fight with several: a draw of the bow is given up the moment something comes at the player.
+    pub guarded_draw: bool,
     /// Arrows loosed per target (crystals left alone after a few).
     pub shots: HashMap<u64, u32>,
     /// The crystal being taken, kept until it is gone or left.
@@ -232,6 +234,7 @@ impl Ctx {
             death_message: None,
             dragon_killed: false,
             aim_bias: HashMap::new(),
+            guarded_draw: false,
             shots: HashMap::new(),
             crystal_target: None,
             shot_spots: Default::default(),

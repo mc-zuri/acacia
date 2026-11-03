@@ -81,16 +81,23 @@ fn incoming_arrow(ctx: &Ctx) -> Option<[f32; 2]> {
         // Where along its flight it comes nearest the player, and how near.
         let (dx, dy, dz) = (mx - e.position.x, my - e.position.y, mz - e.position.z);
         let t = (dx * v.x + dy * v.y + dz * v.z) / (speed2 + v.y * v.y);
-        if !(0.0..=20.0).contains(&t) {
+        if !(0.0..=30.0).contains(&t) {
             continue;
         }
         let (cx, cy, cz) = (e.position.x + v.x * t - mx, e.position.y + v.y * t - my, e.position.z + v.z * t - mz);
-        if cx * cx + cy * cy + cz * cz < 2.0 * 2.0 {
+        let near = dx * dx + dz * dz < 7.0 * 7.0 && (dx * v.x + dz * v.z) / ((dx * dx + dz * dz).sqrt().max(0.01) * speed2.sqrt()) > 0.7;
+        if cx * cx + cy * cy + cz * cz < 3.0 * 3.0 || near {
             let n = speed2.sqrt();
             return Some([-v.x / n, -v.z / n]);
         }
     }
     None
+}
+
+/// Whether a draw of the bow is to be given up: an arrow coming, a melee mob within four, a creeper
+/// within six.
+pub fn draw_threatened(ctx: &Ctx) -> bool {
+    incoming_arrow(ctx).is_some() || foes(ctx).iter().any(|f| (f.creeper() && f.dist < 6.0) || (!f.shooter() && !f.creeper() && f.dist < 4.0))
 }
 
 /// Degrees of yaw facing from the player along (x, z) (0 faces +z, 90 faces -x).
@@ -132,6 +139,7 @@ impl Brawl {
     /// One tick of the fight: what the player does now. False when no hostile is near any more.
     pub async fn tick(&mut self, ctx: &mut Ctx) -> SkillResult<bool> {
         let foes = foes(ctx);
+        self.doing = "?";
         if foes.is_empty() {
             release(ctx);
             return Ok(false);
@@ -162,7 +170,7 @@ impl Brawl {
         //    is close but quiet, got away from far while it hisses or keeps coming.
         if let Some(c) = foes.iter().find(|f| f.creeper() && f.dist > 5.0 && f.dist < 20.0)
             && bow
-            && !melee_within(5.0)
+            && !melee_within(8.0)
             && !foes.iter().any(|f| f.creeper() && f.dist <= 5.0)
             && crate::nether::clear_shot(ctx, c.id)
         {
@@ -207,7 +215,30 @@ impl Brawl {
             ctx.step().await?;
             return Ok(true);
         }
-        // 2. Shot at: the shield towards the arrow.
+        // 2. (Tried, `ACACIA_COMBAT_KITE`: two or more that fight up close near at once run from, to string
+        //    them out. Worse in the trials: the player never turned to fight, and died.)
+        let close: Vec<&Foe> = foes.iter().filter(|f| !f.shooter() && f.dist < 7.0).collect();
+        if close.len() >= 2 && std::env::var("ACACIA_COMBAT_KITE").is_ok() {
+            let (mut sx, mut sz) = (0.0, 0.0);
+            for f in &close {
+                let w = 1.0 / f.dist.max(0.5);
+                sx += (f.at[0] - mx) * w;
+                sz += (f.at[2] - mz) * w;
+            }
+            let n = (sx * sx + sz * sz).sqrt().max(0.01);
+            let away = flee_dir(ctx, &foes, [-sx / n, -sz / n]);
+            m.yaw = yaw_to(away[0], away[1]);
+            m.pitch = 0.0;
+            m.go = Some(away);
+            m.sprint = true;
+            // A jump now and then keeps the sprint up over a lip.
+            m.jump = ctx.bot.movement().is_some_and(|mv| mv.on_ground()) && ctx.tick() % 12 == 0;
+            self.doing = "kite";
+            apply(ctx, m);
+            ctx.step().await?;
+            return Ok(true);
+        }
+        // 3. Shot at: the shield towards the arrow.
         let arrow = incoming_arrow(ctx);
         // 3. The mob to deal with: the nearest that fights up close, else the nearest shooter, else the
         //    nearest creeper (struck from range, or as it comes).
@@ -225,7 +256,7 @@ impl Brawl {
         // A bow for what is off and alone: a shooter, a creeper (no melee mob near to come at the player
         // while it draws).
         // (Not with a creeper about: a draw is twenty ticks blind to what comes.)
-        let near_melee = melee.iter().any(|f| f.dist < 7.0) || foes.iter().any(|f| f.creeper() && f.dist < 10.0);
+        let near_melee = melee.iter().any(|f| f.dist < 9.0) || foes.iter().any(|f| f.creeper() && f.dist < 10.0);
         if bow && !near_melee && arrow.is_none() && (focus.shooter() || focus.creeper()) && focus.dist > 5.0 && focus.dist < 22.0 && crate::nether::clear_shot(ctx, focus.id) {
             release(ctx);
             self.doing = "shoot";
@@ -255,8 +286,12 @@ impl Brawl {
         let ready = ctx.tick() >= self.last_blow + GUARD;
         if arrow.is_none() && reach && ready && !focus.creeper_close() {
             self.doing = "strike";
-            apply(ctx, Move { shield: false, ..m });
-            ctx.step().await?;
+            // The shield kept up through the blow (`ACACIA_COMBAT_STRIKE_GUARDED`), or lowered for it.
+            let guarded = std::env::var("ACACIA_COMBAT_STRIKE_GUARDED").is_ok();
+            apply(ctx, Move { shield: guarded, ..m });
+            if !guarded {
+                ctx.step().await?;
+            }
             match ctx.bot.click_entity_aimed(focus.id, true) {
                 Ok(()) => {
                     self.last_blow = ctx.tick();
@@ -273,7 +308,15 @@ impl Brawl {
             m.yaw = yaw_to(ax, az);
             m.shield = true;
         }
-        m.shield = m.shield || foes.iter().any(|f| f.dist < 6.0 && !f.creeper()) || foes.iter().any(|f| f.shooter() && f.dist < 18.0);
+        // The shield up for what is near; for the skeletons, only when an arrow is coming (the walk under
+        // it is slow, and a skeleton is outrun at a sprint).
+        m.shield = m.shield || melee.iter().any(|f| f.dist < 6.0) || foes.iter().any(|f| f.shooter() && f.kind != "witch" && f.dist < 18.0);
+        // Under the shield with no melee mob in reach: faced to the shooters, where the arrows come from.
+        let shooters: Vec<&Foe> = foes.iter().filter(|f| f.shooter() && f.kind != "witch" && f.dist < 20.0).collect();
+        if !shooters.is_empty() && arrow.is_none() && !melee.iter().any(|f| f.dist < 4.0) && m.shield {
+            let (sx, sz) = shooters.iter().fold((0.0, 0.0), |(x, z), f| (x + f.at[0] - mx, z + f.at[2] - mz));
+            m.yaw = yaw_to(sx, sz);
+        }
         if self.backing > 0 && m.go.is_none() {
             self.backing -= 1;
             let yaw = m.yaw.to_radians();
@@ -385,12 +428,14 @@ pub async fn brawl(ctx: &mut Ctx, max: u64) -> SkillResult {
     let start = ctx.tick();
     crate::skills::equip_best(ctx, "sword").await;
     let mut b = Brawl::default();
+    ctx.guarded_draw = true;
     while ctx.tick() < start + max {
         ctx.alive()?;
         if !b.tick(ctx).await? {
             break;
         }
     }
+    ctx.guarded_draw = false;
     release(ctx);
     Ok(())
 }
@@ -454,6 +499,7 @@ pub async fn trial(ctx: &mut Ctx, stage: &str) -> Outcome {
     let mut hp = ctx.bot.state().player.health;
     let (mut hits, mut blasts, mut damage) = (0u32, 0u32, 0.0f32);
     let mut b = Brawl::default();
+    ctx.guarded_draw = true;
     let outcome = loop {
         if ctx.tick() > start + 6000 {
             break Outcome::Failed("out of time".into());
@@ -472,7 +518,18 @@ pub async fn trial(ctx: &mut Ctx, stage: &str) -> Outcome {
             }
             let t = ctx.tick();
             let near: Vec<String> = foes(ctx).iter().take(6).map(|f| format!("{}{}@{:.1}", f.kind, if f.fuse { "!" } else { "" }, f.dist)).collect();
-            ctx.say(&format!("hit at t+{}: {:.1} hp lost while '{}' (near: {})", t - start, hp - now, b.doing, near.join(" ")));
+            let me = ctx.me();
+            let arrows: Vec<String> = ctx
+                .bot
+                .state()
+                .entities
+                .iter()
+                .filter(|e| short(&e.kind).contains("arrow"))
+                .map(|e| format!("{}@{:.1} v({:.2},{:.2},{:.2}) m({:.2},{:.2},{:.2})", short(&e.kind), e.distance_sq(&me).sqrt(), e.velocity.x, e.velocity.y, e.velocity.z, e.motion.x, e.motion.y, e.motion.z))
+                .take(4)
+                .collect();
+            let yaw = ctx.bot.controls().map_or(0.0, |c| c.yaw);
+            ctx.say(&format!("hit at t+{}: {:.1} hp lost while '{}' yaw {yaw:.0} (near: {}) arrows: [{}] incoming {:?}", t - start, hp - now, b.doing, near.join(" "), arrows.join("; "), incoming_arrow(ctx)));
             let _ = by;
         }
         hp = now;
