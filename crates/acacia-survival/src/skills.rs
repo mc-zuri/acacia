@@ -504,8 +504,15 @@ pub async fn travel(ctx: &mut Ctx, x: i32, z: i32) -> SkillResult {
     let mut stuck = 0;
     // A boat for the seas on the way (best effort).
     let boat = planner::owned_all(&ctx.bot).iter().any(|(n, _)| short(n).ends_with("_boat"));
-    if !boat && ctx.dimension() == 0 {
-        match planner::obtain(ctx, "oak_boat", 1).await {
+    // Of the wood in the bag (an oak boat asked of spruce logs failed 8 times over, 6000 ticks gone); none
+    // without wood.
+    let wood = planner::owned_all(&ctx.bot).into_iter().filter_map(|(n, c)| {
+        let n = short(&n).to_owned();
+        let w = n.strip_suffix("_planks").or_else(|| n.strip_suffix("_log")).filter(|w| !w.starts_with("stripped_") && !matches!(*w, "crimson" | "warped" | "bamboo"))?.to_owned();
+        Some((w, c))
+    }).max_by_key(|(_, c)| *c).map(|(w, _)| w);
+    if let Some(wood) = wood.filter(|_| !boat && ctx.dimension() == 0) {
+        match planner::obtain(ctx, &format!("{wood}_boat"), 1).await {
             Err(e) if e.fatal() => return Err(e),
             _ => {}
         }
