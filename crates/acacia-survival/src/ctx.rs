@@ -156,6 +156,10 @@ pub struct Ctx {
     pub torches: Vec<[i32; 3]>,
     /// Fights nested in each other now.
     pub fight_depth: u32,
+    /// Kinds of mob kept out of the world by command, every 40 ticks whatever the player is doing
+    /// (`ACACIA_SURVIVAL_NO_MOBS=zombie,witch`; `ACACIA_SURVIVAL_NO_ZOMBIES=1` is every kind of zombie): no game
+    /// rule spares one kind of mob.
+    pub kept_out: Vec<String>,
     /// Mine trips nested in each other (a mine's torches need coal, coal is mined): only the outer one
     /// fetches torches, and no more than two deep.
     pub mine_depth: u32,
@@ -262,6 +266,7 @@ impl Ctx {
             foraging: false,
             torches: Vec::new(),
             fight_depth: 0,
+            kept_out: kept_out(),
             mine_depth: 0,
             torch_retry_at: 0,
             gathering: None,
@@ -518,6 +523,11 @@ impl Ctx {
         }
         if tick % 5 == 0 {
             self.scan.poll(&self.bot);
+        }
+        if tick % 40 == 0 {
+            for kind in &self.kept_out {
+                self.bot.client().command(&format!("kill @e[type={kind}]"));
+            }
         }
         if tick >= self.last_status + STATUS_EVERY {
             self.status();
@@ -1066,4 +1076,13 @@ pub fn dimension_name(d: i32) -> &'static str {
         2 => "end",
         _ => "overworld",
     }
+}
+
+/// The kinds of mob kept out of the world (see `Ctx::kept_out`).
+fn kept_out() -> Vec<String> {
+    let mut kinds: Vec<String> = std::env::var("ACACIA_SURVIVAL_NO_MOBS").map(|v| v.split(',').map(|k| k.trim().to_owned()).filter(|k| !k.is_empty()).collect()).unwrap_or_default();
+    if std::env::var("ACACIA_SURVIVAL_NO_ZOMBIES").is_ok_and(|v| v == "1") {
+        kinds.extend(["zombie", "zombie_villager_v2", "zombie_villager", "husk", "drowned"].map(String::from));
+    }
+    kinds
 }

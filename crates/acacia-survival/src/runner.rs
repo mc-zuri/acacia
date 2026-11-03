@@ -64,17 +64,6 @@ impl Run {
         // A test of the recovery: the player killed every so many ticks (`ACACIA_SURVIVAL_CHAOS=<ticks>`).
         let chaos: Option<u64> = std::env::var("ACACIA_SURVIVAL_CHAOS").ok().and_then(|v| v.parse().ok()).filter(|t| *t > 0);
         let mut chaos_at = chaos.map_or(u64::MAX, |t| ctx.tick() + t);
-        // Zombies of every kind kept out of the world (`ACACIA_SURVIVAL_NO_ZOMBIES=1`): no game rule spares one
-        // kind of mob, so they are removed by command as they come.
-        // `ACACIA_SURVIVAL_NO_MOBS=zombie,witch` names the kinds kept out; `ACACIA_SURVIVAL_NO_ZOMBIES=1` is every
-        // kind of zombie.
-        let mut kept_out: Vec<String> = std::env::var("ACACIA_SURVIVAL_NO_MOBS").map(|v| v.split(',').map(|k| k.trim().to_owned()).filter(|k| !k.is_empty()).collect()).unwrap_or_default();
-        if std::env::var("ACACIA_SURVIVAL_NO_ZOMBIES").is_ok_and(|v| v == "1") {
-            kept_out.extend(["zombie", "zombie_villager_v2", "zombie_villager", "husk", "drowned"].map(String::from));
-        }
-        let no_zombies = !kept_out.is_empty();
-        let mut zombies_at = 0u64;
-        let mut kill_checked = false;
         // Kept phases lost and being had again.
         let mut reopened: Vec<String> = Vec::new();
         let (mut harvest_at, mut breed_at) = (0u64, 0u64);
@@ -166,21 +155,6 @@ impl Run {
             if ctx.tick() - start_tick > self.max_ticks {
                 ctx.say(&format!("out of ticks ({})", self.max_ticks));
                 return Outcome::OutOfTicks;
-            }
-            if no_zombies && ctx.tick() >= zombies_at {
-                zombies_at = ctx.tick() + 40;
-                let count = |ctx: &Ctx| ctx.bot.state().entities.iter().filter(|e| kept_out.iter().any(|k| short(&e.kind) == k)).count();
-                let before = count(ctx);
-                for kind in &kept_out {
-                    ctx.bot.client().command(&format!("kill @e[type={kind}]"));
-                }
-                // Whether the kill took (once, when there were some): the log says so.
-                if before > 0 && !kill_checked {
-                    kill_checked = true;
-                    let _ = ctx.wait(5).await;
-                    let after = count(ctx);
-                    ctx.say(&format!("kept out: {before} in sight before the kill, {after} after"));
-                }
             }
             if let Some(every) = chaos
                 && ctx.tick() >= chaos_at
