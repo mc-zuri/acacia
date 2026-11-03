@@ -236,7 +236,8 @@ impl Brawl {
             let nearest_melee = foes.iter().filter(|f| !f.shooter() && !f.creeper()).map(|f| f.dist).fold(f32::MAX, f32::min);
             c.dist + 4.0 > nearest_melee
         });
-        let fort_first = !in_fort && !self.no_fort && creeper_among && !foes.iter().any(|f| f.dist < 4.0);
+        let creeper_run = std::env::var("ACACIA_COMBAT_CREEPER_RUN").is_ok();
+        let fort_first = !creeper_run && !in_fort && !self.no_fort && creeper_among && !foes.iter().any(|f| f.dist < 4.0);
         if !fort_first && self.creeper_step(ctx, &foes, in_fort).await?.is_some() {
             return Ok(true);
         }
@@ -500,6 +501,22 @@ impl Brawl {
             self.doing = "back from creeper";
             let away = flee_dir(ctx, foes, [-dx / n, -dz / n]);
             apply(ctx, Move { yaw, pitch, go: Some(away), shield, ..Move::default() });
+            ctx.step().await?;
+            return Ok(Some(()));
+        }
+        // Among the melee mobs (`ACACIA_COMBAT_CREEPER_RUN`): away at a sprint until it is four ahead of
+        // them (it is the slower), then shot.
+        let nearest_melee_run = foes.iter().filter(|f| !f.shooter() && !f.creeper()).map(|f| f.dist).fold(f32::MAX, f32::min);
+        if std::env::var("ACACIA_COMBAT_CREEPER_RUN").is_ok() && !walled && !c.fuse && c.dist + 4.0 > nearest_melee_run && nearest_melee_run < 14.0 {
+            self.doing = "run to part the creeper";
+            let (mut sx, mut sz) = (dx / n, dz / n);
+            for f in foes.iter().filter(|f| !f.shooter() && !f.creeper() && f.dist < 14.0) {
+                sx += (f.at[0] - me.x) / f.dist.max(1.0);
+                sz += (f.at[2] - me.z) / f.dist.max(1.0);
+            }
+            let k = (sx * sx + sz * sz).sqrt().max(0.01);
+            let away = flee_dir(ctx, foes, [-sx / k, -sz / k]);
+            apply(ctx, Move { yaw: yaw_to(away[0], away[1]), go: Some(away), sprint: true, ..Move::default() });
             ctx.step().await?;
             return Ok(Some(()));
         }
@@ -1129,6 +1146,8 @@ pub fn trial_foes(stage: &str) -> Option<&'static [&'static str]> {
         "combat-witch" => &["witch"],
         "combat-pack" => &["zombie", "zombie", "zombie"],
         "combat-early-pack" => &["zombie", "zombie", "zombie"],
+        "combat-group-iron" => &["zombie", "zombie", "spider", "skeleton", "skeleton", "creeper", "witch"],
+        "combat-horde-iron" => &["zombie", "zombie", "zombie", "spider", "skeleton", "skeleton", "skeleton", "creeper", "witch"],
         "combat-early-group" => &["zombie", "zombie", "spider", "skeleton", "creeper"],
         "combat-group" => &["zombie", "zombie", "spider", "skeleton", "skeleton", "creeper", "witch"],
         "combat-horde" => &["zombie", "zombie", "zombie", "spider", "skeleton", "skeleton", "skeleton", "creeper", "witch"],
@@ -1232,6 +1251,7 @@ async fn trial_fight(ctx: &mut Ctx, stage: &str, kinds: &[&str], x: i32, y: i32,
     }
     let mut seen: HashSet<u64> = foes(ctx).iter().map(|f| f.id).collect();
     let summoned = seen.len();
+    let start_ids: Vec<u64> = seen.iter().copied().collect();
     crate::skills::equip_best(ctx, "sword").await;
     let start = ctx.tick();
     let mut hp = ctx.bot.state().player.health;
@@ -1278,6 +1298,11 @@ async fn trial_fight(ctx: &mut Ctx, stage: &str, kinds: &[&str], x: i32, y: i32,
         for f in foes(ctx) {
             seen.insert(f.id);
         }
+        // The trial is of the mobs it summoned: done once they are all dead (others come by from the wild
+        // round the arena and drew the fight out to its end).
+        if !start_ids.is_empty() && start_ids.iter().all(|id| ctx.entity(*id).is_none()) {
+            break Outcome::Reached;
+        }
         let before = ctx.tick();
         match b.tick(ctx).await {
             Ok(true) if ctx.tick() == before => {
@@ -1292,7 +1317,8 @@ async fn trial_fight(ctx: &mut Ctx, stage: &str, kinds: &[&str], x: i32, y: i32,
         }
     };
     release(ctx);
-    let alive = foes(ctx).len();
+    // (The summoned ones still alive; those come by from the wild are not the trial's.)
+    let alive = start_ids.iter().filter(|id| ctx.entity(**id).is_some()).count();
     let kills = seen.len().saturating_sub(alive);
     let line = format!(
         "trial {stage}: {kills}/{} killed ({summoned} seen at the start), {hits} hits ({damage:.1} hp), {blasts} blasts, {} blows, {} ticks, {:.1} hp left",
@@ -1304,6 +1330,8 @@ async fn trial_fight(ctx: &mut Ctx, stage: &str, kinds: &[&str], x: i32, y: i32,
     ctx.say(&line);
     match outcome {
         Outcome::Reached if stage.starts_with("combat-early") && hits <= 2 && blasts == 0 => Outcome::Reached,
+        // In armor the trial is of coming through: every mob dead, the player alive (its hits told).
+        Outcome::Reached if stage.ends_with("-iron") && alive == 0 => Outcome::Reached,
         Outcome::Reached if hits == 0 && blasts == 0 && alive == 0 => Outcome::Reached,
         Outcome::Reached => Outcome::Failed(format!("{hits} hits, {blasts} blasts")),
         o => o,

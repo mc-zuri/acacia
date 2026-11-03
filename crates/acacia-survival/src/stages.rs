@@ -19,7 +19,7 @@ const IRON_ARMOR: [&str; 4] = [
     "replaceitem entity @s slot.armor.feet 0 iron_boots",
 ];
 
-pub static STAGES: [Stage; 19] = [
+pub static STAGES: [Stage; 21] = [
     Stage { id: "fresh", reached: &[], kit: &[], until: "iron" },
     Stage { id: "stone", reached: &["wood"], kit: &["give @s wooden_pickaxe", "give @s wooden_axe", "give @s crafting_table", "give @s oak_log 64", "give @s oak_log 64"], until: "iron" },
     Stage {
@@ -87,6 +87,8 @@ pub static STAGES: [Stage; 19] = [
     Stage { id: "combat-pack", reached: ALL_BUT_END, kit: COMBAT_KIT, until: "end" },
     Stage { id: "combat-group", reached: ALL_BUT_END, kit: COMBAT_KIT, until: "end" },
     Stage { id: "combat-horde", reached: ALL_BUT_END, kit: COMBAT_KIT, until: "end" },
+    Stage { id: "combat-group-iron", reached: ALL_BUT_END, kit: IRON_COMBAT_KIT, until: "end" },
+    Stage { id: "combat-horde-iron", reached: ALL_BUT_END, kit: IRON_COMBAT_KIT, until: "end" },
     Stage { id: "combat-arc", reached: ALL_BUT_END, kit: COMBAT_KIT, until: "end" },
     Stage { id: "combat-early-pack", reached: ALL_BUT_END, kit: EARLY_KIT, until: "end" },
     Stage { id: "combat-early-group", reached: ALL_BUT_END, kit: EARLY_KIT, until: "end" },
@@ -106,6 +108,22 @@ const COMBAT_KIT: &[&str] = &[
     "replaceitem entity @s slot.hotbar 0 diamond_sword",
     "enchant @s sharpness 5",
     "give @s arrow 16",
+    "give @s cooked_beef 16",
+    "give @s cobblestone 64",
+];
+
+/// What the player has once it has iron: its armor, an iron sword, a shield, a plain bow.
+const IRON_COMBAT_KIT: &[&str] = &[
+    "clear @s",
+    "replaceitem entity @s slot.armor.head 0 iron_helmet",
+    "replaceitem entity @s slot.armor.chest 0 iron_chestplate",
+    "replaceitem entity @s slot.armor.legs 0 iron_leggings",
+    "replaceitem entity @s slot.armor.feet 0 iron_boots",
+    "replaceitem entity @s slot.weapon.offhand 0 shield",
+    "@select 0",
+    "replaceitem entity @s slot.hotbar 0 iron_sword",
+    "replaceitem entity @s slot.hotbar 1 bow",
+    "give @s arrow 64",
     "give @s cooked_beef 16",
     "give @s cobblestone 64",
 ];
