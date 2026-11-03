@@ -104,6 +104,9 @@ pub struct Memory {
     /// Where the player first stood (the world's spawn).
     #[serde(default)]
     pub spawn: Option<[i32; 3]>,
+    /// The branch mine: its staircase, levels and every cell dug.
+    #[serde(default)]
+    pub mine: Option<crate::mine::Mine>,
     /// The home base: its house, storage, farms.
     #[serde(default)]
     pub base: Option<Base>,

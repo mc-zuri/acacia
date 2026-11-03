@@ -205,6 +205,11 @@ pub async fn mine(ctx: &mut Ctx, source: &MineSource, n: u32) -> SkillResult {
 
 /// [`mine`] counting a wanted item (flint from gravel), not the block's own drop.
 pub async fn mine_for(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&str>) -> SkillResult {
+    // Under the ground only by the branch mine: its staircase and branches, every cell checked first (no
+    // walk through a cave to an ore, no block broken that opens on lava, water or a cave).
+    if crate::mine::underground(ctx, source) {
+        return crate::mine::branch_mine(ctx, source, n, want).await;
+    }
     let mut gained = 0;
     let mut explored = 0;
     let mut failures = 0;

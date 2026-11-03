@@ -9,6 +9,7 @@ pub mod knowledge;
 pub mod memory;
 pub mod nether;
 pub mod milestones;
+pub mod mine;
 pub mod planner;
 pub mod runner;
 pub mod scan;
