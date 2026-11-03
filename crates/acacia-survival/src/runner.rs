@@ -446,7 +446,11 @@ async fn recover(ctx: &mut Ctx) -> bool {
         let top = ctx.feet()[1] + 4;
         // A house near: run into it and shut the door (it respawns with an empty bag, nothing to pillar
         // with, and a hole dug by hand among the zombies was its grave).
-        let home = crate::base::built(ctx, crate::base::Room::Living) && crate::base::near_home(ctx, 64);
+        // Not when the house failed it already (deaths minutes apart at its walls: a house with gaps let the
+        // skeletons' arrows in, seven deaths in 5000 ticks): away from it then.
+        let deaths = &ctx.memory.deaths;
+        let again = deaths.len() >= 2 && deaths[deaths.len() - 1].tick.saturating_sub(deaths[deaths.len() - 2].tick) < 2000;
+        let home = !again && crate::base::built(ctx, crate::base::Room::Living) && crate::base::near_home(ctx, 64);
         let pillared = !home && skills::has_building_block(ctx) && skills::pillar_up(ctx, top).await.is_ok();
         if home {
             ctx.say("respawned among the mobs: into the house");

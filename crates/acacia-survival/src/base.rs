@@ -605,6 +605,11 @@ async fn place_cells(ctx: &mut Ctx, cells: &[[i32; 3]], todo: u32, placed: &mut 
         if solid(ctx, p) {
             continue;
         }
+        // Hurt with nothing to eat, it cannot heal: off to hunt first (it built at 4 hp for 13000 ticks,
+        // and a witch at the unfinished walls killed it the night after). The runner hunts between steps.
+        if ctx.bot.state().player.health < 10.0 && ctx.bot.state().player.hunger < 16.0 && crate::milestones::food_in_bag(ctx) == 0 && !ctx.foraging {
+            return Err(SkillError::Interrupted("hurt and nothing to eat: food first".into()));
+        }
         if replaceable(ctx, p) {
             let _ = dig(ctx, p).await;
         }
