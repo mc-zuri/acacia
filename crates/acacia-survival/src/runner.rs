@@ -295,6 +295,14 @@ async fn unstick(ctx: &mut Ctx) {
 /// not start where the last one failed.
 async fn move_off(ctx: &mut Ctx) {
     let feet = ctx.feet();
+    // Held in a column of vines (twisting, weeping, a wall's): the vines broken out of it first, so the
+    // next way through is not a climb.
+    for dy in -1..=3 {
+        let cell = [feet[0], feet[1] + dy, feet[2]];
+        if ctx.bot.block_name(cell).is_some_and(|b| b.contains("vines") || short(b) == "vine") {
+            let _ = skills::dig(ctx, cell).await;
+        }
+    }
     let mut opts = crate::ctx::walk_opts();
     opts.give_up_ticks = Some(600);
     for round in 0..3 {
