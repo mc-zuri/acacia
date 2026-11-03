@@ -713,7 +713,13 @@ pub async fn leave(ctx: &mut Ctx) -> SkillResult {
             go_stairs(ctx, 3).await?;
             unseal(ctx).await?;
         }
-        go_stairs(ctx, 0).await
+        go_stairs(ctx, 0).await?;
+        // Shut again from outside: left open while the player was away (a night at home), the mobs walked
+        // down it and met the player on it in the morning, six of them.
+        if has_below {
+            seal(ctx).await?;
+        }
+        Ok(())
     }
     .await;
     ctx.sheltering = was;
