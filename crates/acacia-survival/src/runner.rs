@@ -244,6 +244,17 @@ async fn recover(ctx: &mut Ctx) -> bool {
     }
     ctx.memory.deaths.push(Death { tick, at, dimension, cause: cause.clone() });
     let _ = ctx.wait(20).await;
+    // Back at the bed with nothing, at night or among mobs: into the ground at once and up again in the
+    // morning (the mobs round the bed killed it four times in a thousand ticks, twelve deaths in a row).
+    let threatened = ctx.threat().is_some() || ctx.bot.state().entities.iter().any(|e| is_hostile(&e.kind) && e.distance_sq(&ctx.me()) < 16.0 * 16.0);
+    if ctx.dimension() == crate::nether::OVERWORLD && (ctx.is_night() || threatened) {
+        ctx.say("respawned among the mobs: into the ground until they are gone");
+        let done = |ctx: &Ctx| !ctx.is_night() && !ctx.bot.state().entities.iter().any(|e| is_hostile(&e.kind) && e.distance_sq(&ctx.me()) < 12.0 * 12.0);
+        match skills::hole_until(ctx, "dug in after a death", done, 600).await {
+            Err(SkillError::Disconnected) => return false,
+            _ => {}
+        }
+    }
     let spawn = ctx.feet();
     let far = crate::scan::dist2(spawn, at) as f64;
     let skip = if dimension != ctx.dimension() {
