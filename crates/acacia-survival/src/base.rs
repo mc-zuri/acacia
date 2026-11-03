@@ -546,6 +546,12 @@ async fn place_cells(ctx: &mut Ctx, cells: &[[i32; 3]], todo: u32, placed: &mut 
             // face is seen).
             let floor = ctx.memory.base.as_ref().map_or(p[1], |b| b.origin[1]);
             reach(ctx, if p[1] < floor { [p[0], floor, p[2]] } else { p }).await?;
+            // No way up to it (shut in a hole off the house): out, and the build again from elsewhere, not
+            // every cell after failed from afar.
+            if dist2(ctx.feet(), p) > 7 * 7 {
+                let f = ctx.feet();
+                return Err(SkillError::NoPath(format!("not near the house ({} {} {}, {} off {p:?})", f[0], f[1], f[2], f64::from(dist2(f, p)).sqrt() as i32)));
+            }
         }
         let Some(block) = house_block(ctx) else {
             failed += 1;
