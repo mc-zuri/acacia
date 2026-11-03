@@ -1113,8 +1113,19 @@ async fn night_at_home(ctx: &mut Ctx, bed: Option<[i32; 3]>) -> SkillResult {
     let mut waited = 0;
     while ctx.time_of_day() >= 12_000 && waited < 12_000 {
         if slept.is_err() {
-            if let Some(target) = crate::base::intruder(ctx).or_else(|| ctx.threat()) {
+            // Only what is inside is fought: a creeper out by the wall drew it out of the house to its death.
+            if let Some(target) = crate::base::intruder(ctx) {
                 ctx.fight(target).await?;
+            }
+            // A creeper by the wall: to the house's far end from it, out of its blast.
+            let me = ctx.me();
+            let creeper = ctx.bot.state().entities.iter().find(|e| short(&e.kind) == "creeper" && e.distance_sq(&me) < 6.0 * 6.0).map(|e| e.feet());
+            if let (Some(c), Some(o)) = (creeper, crate::base::origin(ctx)) {
+                let far_x = if c.x < (o[0] + crate::base::LENGTH / 2) as f32 { o[0] + crate::base::LENGTH - 2 } else { o[0] + 1 };
+                let far_z = if c.z < (o[2] + crate::base::WIDTH / 2) as f32 { o[2] + crate::base::WIDTH - 2 } else { o[2] + 1 };
+                // Within the rooms that stand.
+                let far_x = if crate::base::built(ctx, crate::base::Room::Storage) { far_x } else { far_x.min(o[0] + 5) };
+                let _ = ctx.walk_with(Goal::Near([far_x, o[1], far_z], 1.0), crate::ctx::walk_opts()).await;
             }
             // Asleep yet, now the house is clear (the bed refuses with a monster near).
             if let Some(b) = bed
