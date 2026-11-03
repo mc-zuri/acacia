@@ -1282,7 +1282,18 @@ pub async fn craft(ctx: &mut Ctx, item: &str, n: u32, table: bool) -> SkillResul
     } else {
         None
     };
-    match crate::ctx::bounded(ctx.bot.craft(&item, n, at)).await {
+    let first = crate::ctx::bounded(ctx.bot.craft(&item, n, at)).await;
+    // Refused by the recipe book (a request the server turned down, a slot it found empty): laid out by
+    // hand in the grid once more.
+    let first = match first {
+        Err(e) if !e.to_string().contains("missing ingredients") && !matches!(e, acacia_bot::ActionError::Disconnected) => {
+            tracing::debug!(%e, "recipe-book craft refused; by hand");
+            ctx.wait(2).await?;
+            crate::ctx::bounded(ctx.bot.craft_with(&item, n, at, acacia_bot::workstation::CraftMode::Grid)).await
+        }
+        r => r,
+    };
+    match first {
         Ok(_) => Ok(()),
         Err(e) => {
             // The table given up on a while only when it was the table (out of reach, gone); short of an
