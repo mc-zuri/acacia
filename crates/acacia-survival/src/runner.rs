@@ -94,6 +94,20 @@ impl Run {
                 unstick(ctx).await;
             }
             let _ = skills::reclaim_ui(ctx).await;
+            // A witch near and the player in poor gear: walked away from (slow, its potions short of reach),
+            // not fought; its potions killed it at the spawn again and again.
+            if ctx.dimension() == crate::nether::OVERWORLD && !ctx.armored() && ctx.alive().is_ok() {
+                let me = ctx.me();
+                let witch = ctx.bot.state().entities.iter().find(|e| short(&e.kind) == "witch" && e.distance_sq(&me) < 16.0 * 16.0).map(|e| e.feet());
+                if let Some(w) = witch {
+                    ctx.say("a witch near: walked away from");
+                    let mut opts = crate::ctx::walk_opts();
+                    opts.give_up_ticks = Some(400);
+                    if let Err(SkillError::Disconnected) = ctx.walk_with(Goal::Away([w.x as i32, w.y as i32, w.z as i32], 32.0), opts).await {
+                        return Outcome::Disconnected;
+                    }
+                }
+            }
             // In the water with a drowned near: out onto the land (it is not fought there).
             if ctx.in_water() && ctx.alive().is_ok() && {
                 let me = ctx.me();
