@@ -239,15 +239,43 @@ pub async fn dig(ctx: &mut Ctx, target: [i32; 3]) -> SkillResult {
     }
     crate::ctx::bounded(ctx.bot.equip_best_tool(target)).await?;
     match crate::ctx::bounded(ctx.bot.break_block(target)).await {
-        // Behind other blocks: right up to it (the path digs through), then again.
+        // Behind other blocks: right up to it (the path digs through), then again; still hidden (a cast's
+        // obsidian under its own layer), the block in front of it, the side the player is on, dug first.
         Err(acacia_bot::ActionError::NotVisible(_)) => {
             ctx.walk(Goal::Near(target, 1.2)).await?;
+            for _ in 0..2 {
+                crate::ctx::bounded(ctx.bot.equip_best_tool(target)).await?;
+                match crate::ctx::bounded(ctx.bot.break_block(target)).await {
+                    Err(acacia_bot::ActionError::NotVisible(_)) => {
+                        let Some(front) = in_front_of(ctx, target) else { break };
+                        crate::ctx::bounded(ctx.bot.equip_best_tool(front)).await?;
+                        crate::ctx::bounded(ctx.bot.break_block(front)).await?;
+                        ctx.wait(2).await?;
+                    }
+                    r => return r.map_err(Into::into).and_then(|()| ctx.alive()),
+                }
+            }
             crate::ctx::bounded(ctx.bot.equip_best_tool(target)).await?;
             crate::ctx::bounded(ctx.bot.break_block(target)).await?;
         }
         r => r?,
     }
     ctx.alive()
+}
+
+/// The solid block next to `target` on the side facing the eye (the axis it is farthest along), when it
+/// can be dug: what hides the target.
+fn in_front_of(ctx: &Ctx, target: [i32; 3]) -> Option<[i32; 3]> {
+    let eye = ctx.bot.eye_position();
+    let d = [eye[0] - (target[0] as f32 + 0.5), eye[1] - (target[1] as f32 + 0.5), eye[2] - (target[2] as f32 + 0.5)];
+    let mut axes = [(d[0].abs(), 0usize), (d[1].abs(), 1), (d[2].abs(), 2)];
+    axes.sort_by(|a, b| b.0.total_cmp(&a.0));
+    axes.iter().find_map(|&(_, i)| {
+        let mut p = target;
+        p[i] += if d[i] > 0.0 { 1 } else { -1 };
+        let diggable = solid(ctx, p) && ctx.bot.block_name(p).is_some_and(|b| short(b) != "bedrock" && !b.contains("lava"));
+        diggable.then_some(p)
+    })
 }
 
 /// Items thrown away when the bag runs out of room, least useful first.
