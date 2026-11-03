@@ -94,6 +94,16 @@ impl Run {
                 unstick(ctx).await;
             }
             let _ = skills::reclaim_ui(ctx).await;
+            // In the water with a drowned near: out onto the land (it is not fought there).
+            if ctx.in_water() && ctx.alive().is_ok() && {
+                let me = ctx.me();
+                ctx.bot.state().entities.iter().any(|e| short(&e.kind) == "drowned" && e.distance_sq(&me) < 10.0 * 10.0)
+            } {
+                ctx.say("a drowned near in the water: out onto the land");
+                if let Err(SkillError::Disconnected) = skills::to_land(ctx).await {
+                    return Outcome::Disconnected;
+                }
+            }
             // Out of food and getting hungry (the food went at a death): more hunted first, whatever the
             // milestone; with none the player cannot heal, and walls up to heal for nothing.
             if ctx.dimension() == crate::nether::OVERWORLD
