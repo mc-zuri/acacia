@@ -58,6 +58,9 @@ pub struct Base {
     /// The animal pen's middle.
     #[serde(default)]
     pub pen: Option<[i32; 3]>,
+    /// The grounds round the house lit (torches on a grid about it).
+    #[serde(default)]
+    pub grounds_lit: bool,
     /// Sugar cane planted.
     #[serde(default)]
     pub cane: Vec<[i32; 3]>,

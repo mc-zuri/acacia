@@ -100,10 +100,9 @@ fn under_water(ctx: &Ctx, p: [i32; 3]) -> bool {
 }
 
 /// A block that opens on a cave: out of the sky's reach, with a large pocket of air round it (where the
-/// mobs of the dark are). Not to be mined until the player is well geared: it digs its own way to what lies
-/// in the rock instead.
+/// mobs of the dark are). Never mined: the player digs its own way to what lies in the rock instead.
 pub fn in_a_cave(ctx: &Ctx, p: [i32; 3]) -> bool {
-    if ctx.dimension() != 0 || ctx.armored() {
+    if ctx.dimension() != 0 {
         return false;
     }
     let sky = (1..=24).all(|dy| ctx.bot.block_state([p[0], p[1] + dy, p[2]]).is_none_or(|s| s.is_air() || s.boxes.is_empty()));
@@ -152,6 +151,38 @@ fn candidates(ctx: &Ctx, pred: fn(&str) -> bool) -> Vec<[i32; 3]> {
     }
     out.sort_by_key(|p| dist2(*p, feet) + if p[1] < feet[1] { 2 } else { 0 });
     out
+}
+
+/// A torch set down in the tunnel under the feet when none is near (the dark under the ground spawns
+/// mobs, the player's own tunnels too): made of the bag's coal when there is some.
+pub async fn light_tunnel(ctx: &mut Ctx) -> SkillResult {
+    if ctx.dimension() != 0 {
+        return Ok(());
+    }
+    let f = ctx.feet();
+    let sky = (2..=24).all(|dy| ctx.bot.block_state([f[0], f[1] + dy, f[2]]).is_none_or(|s| s.is_air() || s.boxes.is_empty()));
+    if sky || ctx.torches.iter().any(|t| dist2(*t, f) < 7 * 7) {
+        return Ok(());
+    }
+    if count(&ctx.bot, "minecraft:torch") == 0 {
+        if count(&ctx.bot, "minecraft:coal") + count(&ctx.bot, "minecraft:charcoal") == 0 {
+            return Ok(());
+        }
+        match planner::obtain(ctx, "minecraft:torch", 8).await {
+            Err(e) if e.fatal() => return Err(e),
+            Err(_) => return Ok(()),
+            Ok(()) => {}
+        }
+    }
+    let floor = [f[0], f[1] - 1, f[2]];
+    if !solid(ctx, floor) || !air(ctx, f) && !ctx.bot.block_name(f).is_some_and(|b| b.contains("torch")) {
+        return Ok(());
+    }
+    hold(ctx, "minecraft:torch").await?;
+    if crate::ctx::bounded(ctx.bot.place_block(floor, Face::Up)).await.is_ok() {
+        ctx.torches.push(f);
+    }
+    Ok(())
 }
 
 /// Mines `n` of what a source drops.
@@ -226,6 +257,13 @@ pub async fn mine_for(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&
         match dug {
             Ok(()) => {
                 collect(ctx, target).await?;
+                // The dig broke into a cave: shut again at once, its mobs left in it.
+                if in_a_cave(ctx, target) && ctx.feet() != target && [ctx.feet()[0], ctx.feet()[1] + 1, ctx.feet()[2]] != target {
+                    let _ = fill(ctx, target).await;
+                    let tick = ctx.tick();
+                    ctx.log.collapsed(tick, "cave shut", &format!("mining broke into a cave at {} {} {}: shut", target[0], target[1], target[2]));
+                }
+                light_tunnel(ctx).await?;
                 let now = count(&ctx.bot, &drop);
                 if now > before {
                     gained += now - before;

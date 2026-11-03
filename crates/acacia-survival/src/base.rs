@@ -684,6 +684,55 @@ pub async fn light(ctx: &mut Ctx, room: Room) -> SkillResult {
     Ok(())
 }
 
+/// Where the grounds round the house and its field are lit: a grid five apart, out to six from them
+/// (columns; the torch stands on the ground's top).
+pub fn ground_lamps(origin: [i32; 3]) -> Vec<(i32, i32)> {
+    let [x0, _, z0] = origin;
+    let (x1, x2) = (x0 - 6, x0 + LENGTH + 5);
+    let (z1, z2) = (z0 - 6, z0 + WIDTH + crate::farm::FIELD + 7);
+    let house = |x: i32, z: i32| (x0 - 1..=x0 + LENGTH).contains(&x) && (z0 - 1..=z0 + WIDTH).contains(&z);
+    let field = |x: i32, z: i32| (x0 - 1..=x0 + crate::farm::FIELD).contains(&x) && (z0 + WIDTH..=z0 + WIDTH + crate::farm::FIELD + 1).contains(&z);
+    let mut out = Vec::new();
+    for x in (x1..=x2).step_by(5) {
+        for z in (z1..=z2).step_by(5) {
+            if !house(x, z) && !field(x, z) {
+                out.push((x, z));
+            }
+        }
+    }
+    out
+}
+
+/// The grounds about the house lit: a torch on the ground at each lamp of the grid (torches made as
+/// needed); a lamp over water or with no ground near is left.
+pub async fn light_grounds(ctx: &mut Ctx) -> SkillResult {
+    let Some(o) = origin(ctx) else { return Err(SkillError::NotFound("no home".into())) };
+    let lamps = ground_lamps(o);
+    let mut lit = 0;
+    for (x, z) in lamps.iter().copied() {
+        ctx.alive()?;
+        let Some((top, wet)) = ground_top(ctx, x, z, o[1]) else { continue };
+        let cell = [x, top + 1, z];
+        if wet || ctx.bot.block_name(cell).is_some_and(|b| b.contains("torch")) {
+            lit += 1;
+            continue;
+        }
+        if crate::planner::count(&ctx.bot, "minecraft:torch") == 0 {
+            crate::planner::obtain(ctx, "minecraft:torch", 16).await?;
+        }
+        match place_at(ctx, "minecraft:torch", cell, None).await {
+            Err(e) if e.fatal() => return Err(e),
+            Err(_) => {}
+            Ok(()) => lit += 1,
+        }
+    }
+    if let Some(b) = ctx.memory.base.as_mut() {
+        b.grounds_lit = lit * 10 >= lamps.len() * 8;
+    }
+    ctx.say(&format!("the grounds lit: {lit} of {} torches", lamps.len()));
+    Ok(())
+}
+
 /// Whether a room's torches all stand.
 pub fn lit(ctx: &Ctx, room: Room) -> bool {
     origin(ctx).is_some_and(|o| torches(o, room).iter().all(|c| ctx.bot.block_name(*c).is_none_or(|b| b.contains("torch"))))

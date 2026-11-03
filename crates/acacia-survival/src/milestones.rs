@@ -106,7 +106,7 @@ pub static MILESTONES: [Milestone; 9] = [
                 |c| Box::pin(stone_mid(c)),
                 &[Stock { what: "#stone_tool_materials", low: 2 * STACK, high: 4 * STACK }, Stock { what: "#logs", low: 2 * STACK, high: 4 * STACK }],
             ),
-            phase("end", "the house lit, the table and furnace in it", stone_end_done, |c| Box::pin(stone_end(c)), &[]),
+            phase("end", "the house and the grounds about it lit, the table and furnace in it", stone_end_done, |c| Box::pin(stone_end(c)), &[]),
         ],
     },
     Milestone {
@@ -283,7 +283,7 @@ async fn stone_mid(ctx: &mut Ctx) -> SkillResult {
 }
 
 fn stone_end_done(ctx: &Ctx) -> bool {
-    base::lit(ctx, Room::Living) && base::lit(ctx, Room::Storage) && ctx.memory.base.as_ref().is_some_and(|b| b.table.is_some() && b.furnace.is_some())
+    ctx.memory.base.as_ref().is_some_and(|b| b.grounds_lit) && base::lit(ctx, Room::Living) && base::lit(ctx, Room::Storage) && ctx.memory.base.as_ref().is_some_and(|b| b.table.is_some() && b.furnace.is_some())
 }
 
 async fn stone_end(ctx: &mut Ctx) -> SkillResult {
@@ -295,7 +295,8 @@ async fn stone_end(ctx: &mut Ctx) -> SkillResult {
     }
     base::light(ctx, Room::Living).await?;
     base::light(ctx, Room::Storage).await?;
-    Ok(())
+    // The grounds about the house too: no mob spawns in the light.
+    base::light_grounds(ctx).await
 }
 
 fn iron_mid_done(ctx: &Ctx) -> bool {

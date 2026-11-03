@@ -152,6 +152,8 @@ pub struct Ctx {
     pub left_alone: HashMap<u64, u64>,
     /// Out for food: the starving check does not stop it.
     pub foraging: bool,
+    /// Torches set down in tunnels.
+    pub torches: Vec<[i32; 3]>,
     /// What is being gathered for stock (`#logs`): not taken out of the storage it is meant to fill.
     pub gathering: Option<String>,
     /// Fights begun with each mob, and its health when the first began.
@@ -248,6 +250,7 @@ impl Ctx {
             stuck: None,
             left_alone: HashMap::new(),
             foraging: false,
+            torches: Vec::new(),
             gathering: None,
             fight_starts: HashMap::new(),
             last_status: 0,
