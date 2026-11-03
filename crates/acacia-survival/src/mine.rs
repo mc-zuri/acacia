@@ -414,6 +414,24 @@ async fn step(ctx: &mut Ctx, to: [i32; 3], sky_ok: bool, source: &MineSource, ta
     ctx.alive()?;
     ctx.night_check()?;
     let from = ctx.feet();
+    // Never on into the dark: out of torches where the mine is unlit, a few made of the bag's coal, else
+    // the mine is left for more (a staircase dug on in the dark below y 0 filled with skeletons).
+    let dark = ctx.memory.mine.as_ref().is_some_and(|m| !lit(m, to));
+    if dark && skills::count_torches(ctx) == 0 {
+        if ctx.tick() >= ctx.torch_retry_at {
+            match crate::planner::obtain(ctx, "minecraft:torch", 4).await {
+                Err(e) if e.fatal() => return Err(e),
+                Err(e) => {
+                    ctx.torch_retry_at = ctx.tick() + 2400;
+                    ctx.note_error(&e);
+                }
+                Ok(()) => {}
+            }
+        }
+        if skills::count_torches(ctx) == 0 {
+            return Err(SkillError::Failed("dark: no torches left for the mine".into()));
+        }
+    }
     let cells: Vec<[i32; 3]> = if to[1] < from[1] { vec![up(to, 2), up(to, 1), to] } else { vec![up(to, 1), to] };
     for c in cells {
         if ctx.memory.mine.as_ref().is_some_and(|m| m.dug.contains(&c)) && matches!(Kind::of(ctx, c), Kind::Air | Kind::Sky) {
@@ -514,9 +532,9 @@ async fn mine_levels(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&s
     }
     // Torches to light it with (coal from the storage, made into them).
     // (A craft at a time: the server refused twelve at once, and took four.)
-    for _ in 0..4 {
+    for _ in 0..6 {
         let have = skills::count_torches(ctx);
-        if have >= 12 {
+        if have >= 24 {
             break;
         }
         match crate::planner::obtain(ctx, "minecraft:torch", have + 4).await {
