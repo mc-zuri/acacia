@@ -549,6 +549,14 @@ pub async fn travel(ctx: &mut Ctx, x: i32, z: i32) -> SkillResult {
             if stuck >= 3 {
                 return Err(SkillError::NoPath(format!("stuck {left:.0} blocks from {x} {z}")));
             }
+            // Shut in (a night's hole in wet ground, no walk out of it for 14000 ticks): up out of it by hand.
+            let y = ctx.feet()[1] + 3;
+            let up: std::pin::Pin<Box<dyn std::future::Future<Output = SkillResult> + '_>> = Box::pin(pillar_up(ctx, y));
+            match up.await {
+                Err(e) if e.fatal() => return Err(e),
+                Err(e) => ctx.note_error(&e),
+                Ok(()) => {}
+            }
         }
     }
 }
