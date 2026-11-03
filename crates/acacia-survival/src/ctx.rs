@@ -154,6 +154,8 @@ pub struct Ctx {
     pub foraging: bool,
     /// Torches set down in tunnels.
     pub torches: Vec<[i32; 3]>,
+    /// Fights nested in each other now.
+    pub fight_depth: u32,
     /// Mine trips nested in each other (a mine's torches need coal, coal is mined): only the outer one
     /// fetches torches, and no more than two deep.
     pub mine_depth: u32,
@@ -259,6 +261,7 @@ impl Ctx {
             left_alone: HashMap::new(),
             foraging: false,
             torches: Vec::new(),
+            fight_depth: 0,
             mine_depth: 0,
             torch_retry_at: 0,
             gathering: None,
@@ -749,8 +752,19 @@ impl Ctx {
         })
     }
 
-    /// Fights a mob until it is gone, or runs when hurt badly.
+    /// Fights a mob until it is gone, or runs when hurt badly. A fight inside a fight inside a fight (a heal's
+    /// hole fighting what comes, a brawl's wall, the heal again) is not begun: the stack overflowed at 1 hp.
     pub async fn fight(&mut self, target: u64) -> SkillResult {
+        if self.fight_depth >= 3 {
+            return self.wait(1).await;
+        }
+        self.fight_depth += 1;
+        let result = Box::pin(self.fight_inner(target)).await;
+        self.fight_depth -= 1;
+        result
+    }
+
+    async fn fight_inner(&mut self, target: u64) -> SkillResult {
         // In the overworld with a shield: several mobs, or one that shoots or blows up, fought all together
         // (crate::combat), the shield turned where the harm comes from.
         if self.dimension() == 0 && !self.sheltering && self.shield_in_hand() {
