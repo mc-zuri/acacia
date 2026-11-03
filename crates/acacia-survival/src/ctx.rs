@@ -637,6 +637,14 @@ impl Ctx {
         if self.dimension() == 2 {
             opts.search.allow_bridge = false;
         }
+        // The house's walls and roof, its bed, chests, stations and torches never broken or built into by a
+        // walk (its bed went once a day, dug through by the paths in and out).
+        if self.dimension() == 0 && opts.search.keep.is_none() {
+            let keep = crate::base::kept_cells(self);
+            if !keep.is_empty() {
+                opts.search.keep = Some(std::sync::Arc::new(keep));
+            }
+        }
         let mut nav = Navigator::new(goal.clone(), opts.clone());
         let mut fights = 0;
         // Progress: the nearest it has come, and when; a walk that gets no nearer for long gives up.

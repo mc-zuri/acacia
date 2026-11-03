@@ -323,6 +323,37 @@ pub fn intruder(ctx: &Ctx) -> Option<u64> {
         .map(|e| e.runtime_id)
 }
 
+/// The cells a walk leaves alone: the built rooms' walls and roof (not the doorway), the bed (both halves),
+/// stations, chests (both halves) and torches.
+pub fn kept_cells(ctx: &Ctx) -> std::collections::HashSet<[i32; 3]> {
+    let mut out = std::collections::HashSet::new();
+    let Some(base) = &ctx.memory.base else { return out };
+    let o = base.origin;
+    let door = doorway(o);
+    for room in [Room::Living, Room::Storage, Room::Enchanting] {
+        if !base.has(room.id()) {
+            continue;
+        }
+        for (p, c) in blueprint(o, room) {
+            if c == Cell::Wall && p[1] >= o[1] && !door.contains(&p) {
+                out.insert(p);
+            }
+        }
+        out.extend(torches(o, room));
+        for (a, b) in chest_pairs(o, room) {
+            out.insert(a);
+            out.insert(b);
+        }
+    }
+    if let Some(b) = base.bed {
+        out.insert(b);
+        out.insert([b[0], b[1], b[2] + 1]);
+    }
+    out.extend(base.table.iter().copied());
+    out.extend(base.furnace.iter().copied());
+    out
+}
+
 /// Whether a room is built.
 pub fn built(ctx: &Ctx, room: Room) -> bool {
     ctx.memory.base.as_ref().is_some_and(|b| b.has(room.id()))
