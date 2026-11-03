@@ -616,6 +616,11 @@ async fn place_cells(ctx: &mut Ctx, cells: &[[i32; 3]], todo: u32, placed: &mut 
             // A floor cell from the floor's level beside it, looking down into it (from in a pit under it no
             // face is seen).
             let floor = ctx.memory.base.as_ref().map_or(p[1], |b| b.origin[1]);
+            // Far off (132 blocks, after a sheep): home by the long trip's legs first, one walk falls short.
+            if dist2(ctx.feet(), p) > 48 * 48 {
+                let home: std::pin::Pin<Box<dyn std::future::Future<Output = SkillResult> + '_>> = Box::pin(skills::travel(ctx, p[0], p[2]));
+                home.await?;
+            }
             reach(ctx, if p[1] < floor { [p[0], floor, p[2]] } else { p }).await?;
             // No way up to it (shut in a hole off the house): out, and the build again from elsewhere, not
             // every cell after failed from afar.
