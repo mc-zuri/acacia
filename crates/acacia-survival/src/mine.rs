@@ -632,8 +632,20 @@ async fn mine_levels(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&s
     let in_mine = ctx.memory.mine.as_ref().is_some_and(|m| inside(m, ctx.feet()));
     if !in_mine {
         ctx.doing = "to the mine".into();
-        // Beside it will do (its cell filled, the walk to it stood one off for 6400 ticks).
-        ctx.walk(Goal::Near(entrance, 1.5)).await?;
+        // Far off (190 blocks): there by the long trip's legs first, one walk falls short.
+        if crate::scan::dist2(ctx.feet(), entrance) > 48 * 48 {
+            let trip: std::pin::Pin<Box<dyn std::future::Future<Output = SkillResult> + '_>> = Box::pin(skills::travel(ctx, entrance[0], entrance[2]));
+            match trip.await {
+                Err(e) if e.fatal() => return Err(e),
+                _ => {}
+            }
+        }
+        // Beside it will do (its cell filled, the walk to it stood one off for 6400 ticks). Out of reach, the
+        // mine is not had now: not a failure of the mine's own (the same walk failed 2048 times in a tick).
+        match ctx.walk(Goal::Near(entrance, 1.5)).await {
+            Err(SkillError::NoPath(why)) => return Err(SkillError::NotFound(format!("the mine is out of reach: {why}"))),
+            r => r?,
+        }
     }
     // Shut and the player not below its mouth (outside, or at the entrance it shut from): opened first.
     let below_mouth = ctx.memory.mine.as_ref().is_some_and(|m| m.stairs.get(2).is_some_and(|s2| ctx.feet()[1] <= s2[1]) && inside(m, ctx.feet()));
