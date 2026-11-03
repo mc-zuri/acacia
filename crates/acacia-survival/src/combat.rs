@@ -139,6 +139,10 @@ pub struct Brawl {
     no_fort: bool,
     /// Without a shield: dug in once for this fight.
     dug: bool,
+    /// Ticks to back away from a creeper struck.
+    creeper_backing: u32,
+    /// Tries at mending each fort cell.
+    mend_tries: std::collections::HashMap<[i32; 3], u32>,
     /// Without a shield: walled in where it stands (the cell), and since when none was near.
     walled: Option<([i32; 3], u64)>,
     /// With a shield in the walls: out once the mobs that fight up close are gone (the shooters are met
@@ -174,6 +178,11 @@ impl Brawl {
         if boxing && (self.walled.is_some() || (crowd && close_melee >= 1 && ctx.tick() >= self.box_again_at && self.fort.is_none())) {
             self.shielded = true;
             return self.tick_bare(ctx, &foes).await;
+        }
+        // A creeper first, before any walls are put up (one by a wall blows it and the player with it).
+        let in_fort = self.fort.is_some();
+        if self.creeper_step(ctx, &foes, in_fort).await?.is_some() {
+            return Ok(true);
         }
         // Two or more: walled behind and at the sides first (they come only from the front then, where the
         // shield keeps them off), while they are still off.
@@ -224,8 +233,37 @@ impl Brawl {
         let best = threats.iter().map(|(d, _)| *d).max_by(|a, b| cover(*a).total_cmp(&cover(*b)));
         let nearest = &foes[0];
         let mut m = Move { yaw: best.unwrap_or_else(|| dir(nearest)), pitch: pitch_to(nearest).clamp(-30.0, 30.0), shield: true, ..Move::default() };
+        // No melee mob within four, no arrow on its way: the shield to the nearest skeleton in sight.
+        if arrow.is_none() && !melee.iter().any(|f| f.dist < 4.0)
+            && let Some(sk) = foes.iter().find(|f| f.shooter() && f.kind != "witch" && f.dist < 20.0 && crate::nether::clear_shot(ctx, f.id))
+        {
+            m.yaw = dir(sk);
+        }
         // In the fort: the look kept to its opening (nothing comes from elsewhere), the player kept in it.
         let fort_front = self.fort.map(|(_, front)| front);
+        // A gap in its walls filled while nothing is within three.
+        if let Some(front) = fort_front
+            && !foes.iter().any(|f| f.dist < 3.0)
+        {
+            let r = front.to_radians();
+            let (fx, fz) = ((-r.sin()).round() as i32, r.cos().round() as i32);
+            let (lx, lz) = (fz, -fx);
+            let f = ctx.feet();
+            let gap = [(lx, lz, 2), (-lx, -lz, 2), (-fx, -fz, 3), (-fx + lx, -fz + lz, 3), (-fx - lx, -fz - lz, 3)]
+                .iter()
+                .flat_map(|&(dx, dz, h)| (0..h).map(move |dy| [f[0] + dx, f[1] + dy, f[2] + dz]))
+                .find(|c| !crate::skills::solid(ctx, *c));
+            if let Some(cell) = gap
+                && self.mend_tries.get(&cell).copied().unwrap_or(0) < 2
+            {
+                self.doing = "mend the fort";
+                *self.mend_tries.entry(cell).or_default() += 1;
+                let _ = crate::skills::fill(ctx, cell).await;
+                // A tick passes whatever came of it (a fill refused at once took none, and the fight spun).
+                ctx.step().await?;
+                return Ok(true);
+            }
+        }
         if let Some(c) = foes.iter().find(|f| f.creeper() && f.dist < 6.0) {
             m.yaw = dir(c);
         }
@@ -309,10 +347,83 @@ impl Brawl {
         Ok(true)
     }
 
+    /// A creeper dealt with before anything else: shot while it is off, struck back once when close and
+    /// quiet (then backed away from), met with the shield (or fled) when it hisses; without a bow kept nine
+    /// off. Some(()) when it took the tick.
+    async fn creeper_step(&mut self, ctx: &mut Ctx, foes: &[Foe], walled: bool) -> SkillResult<Option<()>> {
+        let Some(c) = foes.iter().find(|f| f.creeper() && f.dist < 14.0).cloned() else { return Ok(None) };
+        let shield = ctx.shield_in_hand();
+        let me = ctx.me();
+        let (dx, dz) = (c.at[0] - me.x, c.at[2] - me.z);
+        let n = (dx * dx + dz * dz).sqrt().max(0.01);
+        let yaw = yaw_to(dx, dz);
+        let pitch = (-(c.at[1] + 0.9 - me.y).atan2(n)).to_degrees();
+        // Hissing near: the shield to it (a raised one takes the whole blast), or away.
+        if c.fuse && c.dist < 7.5 {
+            self.doing = "creeper hissing";
+            if shield {
+                apply(ctx, Move { yaw, pitch, shield: true, ..Move::default() });
+            } else if !walled {
+                let away = flee_dir(ctx, foes, [-dx / n, -dz / n]);
+                apply(ctx, Move { yaw: yaw_to(away[0], away[1]), go: Some(away), sprint: true, ..Move::default() });
+            } else {
+                apply(ctx, Move { yaw, pitch, ..Move::default() });
+            }
+            ctx.step().await?;
+            return Ok(Some(()));
+        }
+        // Close and quiet: one blow throws it back out of its fuse's reach; then backed off from.
+        if c.dist < 3.2 && ctx.tick() >= self.last_blow + GUARD {
+            self.doing = "creeper knocked back";
+            apply(ctx, Move { yaw, pitch, go: if walled { None } else { Some([dx / n, dz / n]) }, sprint: !walled, ..Move::default() });
+            ctx.step().await?;
+            if ctx.bot.click_entity_aimed(c.id, true).is_ok() {
+                self.last_blow = ctx.tick();
+                self.blows += 1;
+                self.creeper_backing = 8;
+            }
+            ctx.step().await?;
+            return Ok(Some(()));
+        }
+        if self.creeper_backing > 0 && !walled && c.dist < 7.0 {
+            self.creeper_backing -= 1;
+            self.doing = "back from creeper";
+            let away = flee_dir(ctx, foes, [-dx / n, -dz / n]);
+            apply(ctx, Move { yaw, pitch, go: Some(away), shield, ..Move::default() });
+            ctx.step().await?;
+            return Ok(Some(()));
+        }
+        // Off: shot (no melee mob near to come while the bow is drawn).
+        let bow = crate::planner::count(&ctx.bot, "bow") > 0 && crate::planner::count(&ctx.bot, "arrow") > 0;
+        let melee_near = foes.iter().any(|f| !f.shooter() && !f.creeper() && f.dist < 6.0);
+        if bow && !c.fuse && c.dist > 4.0 && !melee_near && crate::nether::clear_shot(ctx, c.id) {
+            release(ctx);
+            self.doing = "shoot creeper";
+            let id = c.id;
+            Box::pin(crate::nether::shoot(ctx, id)).await?;
+            crate::skills::equip_best(ctx, "sword").await;
+            return Ok(Some(()));
+        }
+        // No bow: kept nine off (not by one walled in: it stays in its walls).
+        if !bow && !walled && c.dist < 9.0 {
+            self.doing = "away from creeper";
+            let away = flee_dir(ctx, foes, [-dx / n, -dz / n]);
+            apply(ctx, Move { yaw: yaw_to(away[0], away[1]), go: Some(away), sprint: true, ..Move::default() });
+            ctx.step().await?;
+            return Ok(Some(()));
+        }
+        Ok(None)
+    }
+
     /// Without a shield: no fight with more than one, or with what shoots or blows up; dug in and shut over
     /// the head until they are gone. One melee mob alone is fought.
     async fn tick_bare(&mut self, ctx: &mut Ctx, foes: &[Foe]) -> SkillResult<bool> {
-        let near = foes.iter().filter(|f| f.dist < 10.0).count();
+        let walled_now = self.walled.is_some_and(|(cell, _)| cell == ctx.feet());
+        if self.creeper_step(ctx, foes, walled_now).await?.is_some() {
+            return Ok(true);
+        }
+        // (Early, while they are still off: walling in takes a while.)
+        let near = foes.iter().filter(|f| f.dist < 14.0).count();
         let danger = near >= 2
             || foes.iter().any(|f| (f.creeper() && f.dist < 10.0) || (f.shooter() && f.dist < 16.0 && crate::nether::clear_shot(ctx, f.id)));
         // Walled in: the nearest looked at, struck if it reaches over the wall (a spider); out once none has
@@ -362,17 +473,36 @@ impl Brawl {
         if (danger || self.shielded) && crate::skills::building_block(ctx).is_some() {
             self.doing = "wall in";
             release(ctx);
+            center(ctx).await?;
             let f = ctx.feet();
-            for dy in 0..2 {
-                for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            // The four sides first, two high (what keeps the mobs off), then the corners while none is close
+            // (a blast comes through a gap there).
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                for dy in 0..2 {
                     let cell = [f[0] + dx, f[1] + dy, f[2] + dz];
                     if !crate::skills::solid(ctx, cell) {
-                        for _ in 0..2 {
-                            match crate::skills::fill(ctx, cell).await {
-                                Err(e) if e.fatal() => return Err(e),
-                                Err(_) => {}
-                                Ok(()) => break,
-                            }
+                        match crate::skills::fill(ctx, cell).await {
+                            Err(e) if e.fatal() => return Err(e),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            if !foes_close(ctx, 3.0) {
+                let mut corners = Vec::new();
+                for (dx, dz) in [(1, 1), (1, -1), (-1, 1), (-1, -1)] {
+                    for dy in 0..2 {
+                        corners.push([f[0] + dx, f[1] + dy, f[2] + dz]);
+                    }
+                }
+                for cell in corners {
+                    if foes_close(ctx, 3.0) {
+                        break;
+                    }
+                    if !crate::skills::solid(ctx, cell) {
+                        match crate::skills::fill(ctx, cell).await {
+                            Err(e) if e.fatal() => return Err(e),
+                            _ => {}
                         }
                     }
                 }
@@ -692,6 +822,45 @@ impl Foe {
     }
 }
 
+/// Steps to the middle of the cell the player stands in (off it, its body reaches into the next cells and
+/// the server takes no block there).
+async fn center(ctx: &mut Ctx) -> SkillResult {
+    for _ in 0..12 {
+        let me = ctx.me();
+        let f = ctx.feet();
+        let (dx, dz) = (f[0] as f32 + 0.5 - me.x, f[2] as f32 + 0.5 - me.z);
+        if dx.abs() < 0.15 && dz.abs() < 0.15 {
+            break;
+        }
+        let yaw = ctx.bot.controls().map_or(0.0, |c| c.yaw);
+        let n = (dx * dx + dz * dz).sqrt().max(0.01);
+        apply(ctx, Move { yaw, go: Some([dx / n, dz / n]), shield: true, ..Move::default() });
+        ctx.step().await?;
+    }
+    release(ctx);
+    ctx.step().await
+}
+
+/// Fills the cells (walls) not yet solid, a few tries each; how many are solid after.
+async fn wall_cells(ctx: &mut Ctx, cells: &[[i32; 3]]) -> SkillResult<usize> {
+    for round in 0..3 {
+        let todo: Vec<[i32; 3]> = cells.iter().copied().filter(|c| !crate::skills::solid(ctx, *c)).collect();
+        if todo.is_empty() {
+            break;
+        }
+        if round > 0 {
+            center(ctx).await?;
+        }
+        for cell in todo {
+            match crate::skills::fill(ctx, cell).await {
+                Err(e) if e.fatal() => return Err(e),
+                _ => {}
+            }
+        }
+    }
+    Ok(cells.iter().filter(|c| crate::skills::solid(ctx, **c)).count())
+}
+
 /// Walls two high on the player's left, right, back and back corners, the way open towards the foes
 /// (their weighted middle): the yaw of the opening, or none when there were no blocks or no room.
 async fn fort(ctx: &mut Ctx, foes: &[Foe]) -> SkillResult<Option<f32>> {
@@ -711,27 +880,23 @@ async fn fort(ctx: &mut Ctx, foes: &[Foe]) -> SkillResult<Option<f32>> {
     let r = snapped.to_radians();
     let (fx, fz) = ((-r.sin()).round() as i32, r.cos().round() as i32);
     let (lx, lz) = (fz, -fx);
+    center(ctx).await?;
     let f = ctx.feet();
+    // The corners first (on the ground, against nothing yet but it), then the sides and the back; the
+    // back and its corners three high (arrows come over two).
     let cols = [(lx, lz), (-lx, -lz), (-fx, -fz), (-fx + lx, -fz + lz), (-fx - lx, -fz - lz)];
-    let mut placed = 0;
-    for (dx, dz) in cols {
-        for dy in 0..2 {
-            let cell = [f[0] + dx, f[1] + dy, f[2] + dz];
-            if crate::skills::solid(ctx, cell) {
-                continue;
-            }
-            for _ in 0..2 {
-                match crate::skills::fill(ctx, cell).await {
-                    Err(e) if e.fatal() => return Err(e),
-                    Err(_) => {}
-                    Ok(()) => {
-                        placed += 1;
-                        break;
-                    }
-                }
-            }
+    let order = [3usize, 4, 0, 1, 2];
+    let mut cells = Vec::new();
+    for i in order {
+        let (dx, dz) = cols[i];
+        let high = if i >= 2 { 3 } else { 2 };
+        for dy in 0..high {
+            cells.push([f[0] + dx, f[1] + dy, f[2] + dz]);
         }
     }
+    let before = cells.iter().filter(|c| crate::skills::solid(ctx, **c)).count();
+    let solid = wall_cells(ctx, &cells).await?;
+    let placed = solid.saturating_sub(before);
     let walled = cols.iter().filter(|(dx, dz)| (0..2).all(|dy| crate::skills::solid(ctx, [f[0] + dx, f[1] + dy, f[2] + dz]))).count();
     let tick = ctx.tick();
     ctx.log.collapsed(tick, "fort", &format!("walled in on three sides ({placed} blocks, {walled} of 5 columns), open at yaw {snapped:.0}"));
@@ -816,13 +981,23 @@ pub async fn brawl(ctx: &mut Ctx, max: u64) -> SkillResult {
         if foes(ctx).iter().all(|f| f.dist > 16.0) {
             break;
         }
+        let before = ctx.tick();
         if !b.tick(ctx).await? {
             break;
+        }
+        // A round that let no tick pass is never left to spin.
+        if ctx.tick() == before {
+            ctx.step().await?;
         }
     }
     ctx.guarded_draw = false;
     release(ctx);
     Ok(())
+}
+
+/// Whether a hostile is within `d`.
+fn foes_close(ctx: &Ctx, d: f32) -> bool {
+    foes(ctx).iter().any(|f| f.dist < d)
 }
 
 /// How many hostiles are within `d`.
@@ -989,7 +1164,13 @@ async fn trial_fight(ctx: &mut Ctx, stage: &str, kinds: &[&str], x: i32, y: i32,
         for f in foes(ctx) {
             seen.insert(f.id);
         }
+        let before = ctx.tick();
         match b.tick(ctx).await {
+            Ok(true) if ctx.tick() == before => {
+                if ctx.step().await.is_err() {
+                    break Outcome::Disconnected;
+                }
+            }
             Ok(true) => {}
             Ok(false) => break Outcome::Reached,
             Err(SkillError::Disconnected) => break Outcome::Disconnected,
