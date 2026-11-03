@@ -588,6 +588,17 @@ async fn place_cells(ctx: &mut Ctx, cells: &[[i32; 3]], todo: u32, placed: &mut 
             reach(ctx, if p[1] < floor { [p[0], floor, p[2]] } else { p }).await?;
             // No way up to it (shut in a hole off the house): out, and the build again from elsewhere, not
             // every cell after failed from afar.
+            // Under the ground still (a branch of the mine, an old hole): straight up to the floor's height,
+            // digging the way (no walk found a way out from there), and the walk again.
+            if dist2(ctx.feet(), p) > 7 * 7 && ctx.feet()[1] < floor - 1 && skills::building_block(ctx).is_some() {
+                let up: std::pin::Pin<Box<dyn std::future::Future<Output = SkillResult> + '_>> = Box::pin(skills::pillar_up(ctx, floor));
+                if let Err(e) = up.await
+                    && e.fatal()
+                {
+                    return Err(e);
+                }
+                reach(ctx, if p[1] < floor { [p[0], floor, p[2]] } else { p }).await?;
+            }
             if dist2(ctx.feet(), p) > 7 * 7 {
                 let f = ctx.feet();
                 return Err(SkillError::NoPath(format!("not near the house ({} {} {}, {} off {p:?})", f[0], f[1], f[2], f64::from(dist2(f, p)).sqrt() as i32)));
