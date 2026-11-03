@@ -49,6 +49,7 @@ impl Run {
         let mut marks_at_death = 0;
         let mut working_on = "";
         let (mut last_tick, mut still) = (u64::MAX, 0u32);
+        let mut bed_retry_at = 0u64;
         loop {
             // A round that let no tick pass, again and again, is a loop: let time pass.
             if ctx.tick() == last_tick {
@@ -82,6 +83,26 @@ impl Run {
                     Err(e) => {
                         ctx.note_error(&e);
                         let _ = ctx.wait(100).await;
+                    }
+                    Ok(()) => {}
+                }
+                continue;
+            }
+            // The bed gone at a death (it is carried, set down each night): another made by day, before the
+            // milestone's work, so the nights are slept through and not fought.
+            if ctx.dimension() == crate::nether::OVERWORLD
+                && ctx.memory.reached("bed")
+                && !ctx.is_night()
+                && skills::bed_item(ctx).is_none_or(|b| !skills::owns(ctx, &b))
+                && ctx.alive().is_ok()
+                && ctx.tick() >= bed_retry_at
+            {
+                ctx.say("the bed was lost: making another");
+                match crate::milestones::bed(ctx).await {
+                    Err(SkillError::Disconnected) => return Outcome::Disconnected,
+                    Err(e) => {
+                        ctx.note_error(&e);
+                        bed_retry_at = ctx.tick() + 6000;
                     }
                     Ok(()) => {}
                 }

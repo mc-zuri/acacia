@@ -183,7 +183,7 @@ fn bed_done(ctx: &Ctx) -> bool {
     skills::bed_item(ctx).is_some_and(|b| skills::owns(ctx, &b))
 }
 
-async fn bed(ctx: &mut Ctx) -> SkillResult {
+pub async fn bed(ctx: &mut Ctx) -> SkillResult {
     let item = skills::bed_item(ctx).ok_or_else(|| SkillError::NotFound("no bed item on this server".into()))?;
     planner::obtain(ctx, &item, 1).await
 }

@@ -827,7 +827,15 @@ pub async fn shelter(ctx: &mut Ctx) -> SkillResult {
 }
 
 async fn sleep_night(ctx: &mut Ctx, bed: &str) -> SkillResult {
-    // A bed needs two cells: the place skill finds room for the foot, the server the head.
+    // A bed needs two cells: the place skill finds room for the foot, the server the head; the plants and
+    // leaf litter round the feet cleared first (the server would not have the head in them).
+    let f = ctx.feet();
+    for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (2, 0), (-2, 0), (0, 2), (0, -2)] {
+        let cell = [f[0] + dx, f[1], f[2] + dz];
+        if replaceable(ctx, cell) {
+            let _ = dig(ctx, cell).await;
+        }
+    }
     let at = place_near(ctx, bed).await?;
     ctx.doing = "sleep".into();
     let slept = crate::ctx::bounded(ctx.bot.sleep(at)).await;
