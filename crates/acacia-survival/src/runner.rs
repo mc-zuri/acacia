@@ -128,6 +128,21 @@ impl Run {
                     return Outcome::Disconnected;
                 }
             }
+            // No pickaxe at all (worn out, lost at a death): one made before anything (shut in by its own
+            // cobblestone with none, it stood 8900 ticks until a witch killed it).
+            if ctx.dimension() == crate::nether::OVERWORLD
+                && ctx.memory.reached("wood/mid")
+                && !crate::planner::owned_all(&ctx.bot).iter().any(|(n, _)| short(n).ends_with("_pickaxe"))
+                && ctx.alive().is_ok()
+            {
+                ctx.say("no pickaxe: one made first");
+                let pick = if crate::planner::count(&ctx.bot, "minecraft:cobblestone") >= 3 { "stone_pickaxe" } else { "wooden_pickaxe" };
+                match crate::planner::obtain(ctx, pick, 1).await {
+                    Err(SkillError::Disconnected) => return Outcome::Disconnected,
+                    Err(e) => ctx.note_error(&e),
+                    Ok(()) => {}
+                }
+            }
             // Out of food and getting hungry (the food went at a death): more hunted first, whatever the
             // milestone; with none the player cannot heal, and walls up to heal for nothing.
             if ctx.dimension() == crate::nether::OVERWORLD

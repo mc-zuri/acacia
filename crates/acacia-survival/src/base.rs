@@ -391,14 +391,18 @@ fn house_block(ctx: &Ctx) -> Option<String> {
         .iter()
         .map(|b| id(b))
         .find(|b| crate::planner::count(&ctx.bot, b) > 0)
-        .or_else(|| crate::planner::owned_all(&ctx.bot).into_iter().map(|(n, _)| n).find(|n| short(n).ends_with("_planks")))
+        .or_else(|| crate::planner::owned_all(&ctx.bot).into_iter().find(|(n, c)| short(n).ends_with("_planks") && *c > PLANKS_KEPT).map(|(n, _)| n))
 }
+
+/// Planks never built with: a pickaxe's and its sticks' worth (the walls took the last of them, and the
+/// player, its pickaxe worn out in a hole of its own cobblestone, could make no other).
+const PLANKS_KEPT: u32 = 8;
 
 /// How many blocks the bag holds that a house is built of.
 fn house_blocks(ctx: &Ctx) -> u32 {
     let preferred = ["cobblestone", "cobbled_deepslate", "stone", "dirt", "andesite", "diorite", "granite", "tuff", "deepslate", "sandstone", "mud"];
     let named: u32 = preferred.iter().map(|b| crate::planner::count(&ctx.bot, &id(b))).sum();
-    named + crate::planner::owned_all(&ctx.bot).into_iter().filter(|(n, _)| short(n).ends_with("_planks")).map(|(_, c)| c).sum::<u32>()
+    named + crate::planner::owned_all(&ctx.bot).into_iter().filter(|(n, _)| short(n).ends_with("_planks")).map(|(_, c)| c.saturating_sub(PLANKS_KEPT)).sum::<u32>()
 }
 
 /// Building blocks for `n` more cells in the bag (at most three stacks at a time): cobblestone where it
