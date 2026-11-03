@@ -605,7 +605,7 @@ impl Ctx {
     pub async fn walk_with(&mut self, goal: Goal, mut opts: GotoOpts) -> SkillResult {
         // From in the mine to somewhere out of it: up its staircase first, never a way dug of the walk's own.
         if let Some(m) = &self.memory.mine
-            && m.dug.contains(&self.feet())
+            && crate::mine::inside(m, self.feet())
             && !goal_in_mine(&goal, &m.dug)
             && self.dimension() == 0
         {

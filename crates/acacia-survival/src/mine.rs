@@ -137,6 +137,13 @@ async fn unseal(ctx: &mut Ctx) -> SkillResult {
     Ok(())
 }
 
+/// Whether a cell is down in the mine: one it dug, under the entrance's height (the cells at the mouth,
+/// level with the ground, are the surface's: one stood on the shut step counted itself inside and walked
+/// into it).
+pub fn inside(mine: &Mine, p: [i32; 3]) -> bool {
+    mine.dug.contains(&p) && mine.stairs.first().is_some_and(|e| p[1] < e[1])
+}
+
 /// Whether a cell of the mine has a torch near.
 pub fn lit(mine: &Mine, p: [i32; 3]) -> bool {
     mine.torches.iter().any(|t| crate::scan::dist2(*t, p) < 6 * 6)
@@ -552,13 +559,13 @@ async fn mine_levels(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&s
     let entrance = ctx.memory.mine.as_ref().expect("a mine").stairs[0];
     let mut y = source.depth.unwrap_or(entrance[1] - 12).min(entrance[1] - 6);
     // To the staircase: walked there over the ground (outside the mine), unless already in it.
-    let in_mine = ctx.memory.mine.as_ref().is_some_and(|m| m.dug.contains(&ctx.feet()));
+    let in_mine = ctx.memory.mine.as_ref().is_some_and(|m| inside(m, ctx.feet()));
     if !in_mine {
         ctx.doing = "to the mine".into();
         ctx.walk(Goal::Block(entrance)).await?;
     }
     // Shut and the player not below its mouth (outside, or at the entrance it shut from): opened first.
-    let below_mouth = ctx.memory.mine.as_ref().is_some_and(|m| m.stairs.get(2).is_some_and(|s2| ctx.feet()[1] <= s2[1]) && m.dug.contains(&ctx.feet()));
+    let below_mouth = ctx.memory.mine.as_ref().is_some_and(|m| m.stairs.get(2).is_some_and(|s2| ctx.feet()[1] <= s2[1]) && inside(m, ctx.feet()));
     if ctx.memory.mine.as_ref().is_some_and(|m| m.sealed) && !below_mouth {
         if ctx.feet() != entrance {
             ctx.walk(Goal::Block(entrance)).await?;
@@ -707,7 +714,7 @@ async fn go_stairs(ctx: &mut Ctx, to: usize) -> SkillResult {
 /// Out of the mine by the staircase, to the surface.
 pub async fn leave(ctx: &mut Ctx) -> SkillResult {
     let Some(m) = ctx.memory.mine.as_ref() else { return Ok(()) };
-    if !m.dug.contains(&ctx.feet()) {
+    if !inside(m, ctx.feet()) {
         return Ok(());
     }
     let has_below = m.stairs.len() > 3;
