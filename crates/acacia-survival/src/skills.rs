@@ -1015,6 +1015,10 @@ async fn night_at_home(ctx: &mut Ctx, bed: Option<[i32; 3]>) -> SkillResult {
         }
         ctx.wait(20).await?;
     }
+    // The doorway shut behind the player.
+    if crate::base::inside(ctx) {
+        crate::base::shut(ctx).await?;
+    }
     let slept = match bed {
         Some(bed) => crate::ctx::bounded(ctx.bot.sleep(bed)).await.map_err(|e| e.to_string()),
         None => Err("no bed yet".to_owned()),
@@ -1041,6 +1045,7 @@ async fn night_at_home(ctx: &mut Ctx, bed: Option<[i32; 3]>) -> SkillResult {
         let _ = crate::ctx::bounded(ctx.bot.wake()).await;
     }
     ctx.progress.progressed(ctx.tick());
+    crate::base::open_door(ctx).await?;
     ctx.say("morning: up at home");
     Ok(())
 }

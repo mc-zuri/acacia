@@ -417,19 +417,6 @@ pub async fn build(ctx: &mut Ctx, room: Room) -> SkillResult {
         }
     }
     let mut walls: Vec<[i32; 3]> = cells.iter().filter(|(_, c)| *c == Cell::Wall).map(|(p, _)| *p).collect();
-    // A hole under the floor filled from its bottom up (each block on the one under it): a floor cell over
-    // a pit has no face the eye sees from in the pit.
-    let mut fill_down = Vec::new();
-    for p in walls.iter().filter(|p| p[1] == origin[1] - 1) {
-        for d in 1..=4 {
-            let q = [p[0], p[1] - d, p[2]];
-            if solid(ctx, q) {
-                break;
-            }
-            fill_down.push(q);
-        }
-    }
-    walls.extend(fill_down);
     walls.sort_by_key(|p| (p[1], p[0], p[2]));
     let total = walls.len() + 1;
     let todo = walls.iter().filter(|p| !solid(ctx, **p)).count() as u32;
@@ -538,7 +525,10 @@ async fn place_cells(ctx: &mut Ctx, cells: &[[i32; 3]], todo: u32, placed: &mut 
             if house_blocks(ctx) == 0 {
                 blocks_for(ctx, todo.saturating_sub(*placed)).await?;
             }
-            reach(ctx, p).await?;
+            // A floor cell from the floor's level beside it, looking down into it (from in a pit under it no
+            // face is seen).
+            let floor = ctx.memory.base.as_ref().map_or(p[1], |b| b.origin[1]);
+            reach(ctx, if p[1] < floor { [p[0], floor, p[2]] } else { p }).await?;
         }
         let Some(block) = house_block(ctx) else {
             failed += 1;
@@ -721,6 +711,39 @@ pub fn enchanting_ready(ctx: &Ctx) -> bool {
     origin(ctx).is_some_and(|o| stands(ctx, spot(o, "enchanting_table").expect("a spot"), "minecraft:enchanting_table") && bookshelves(o).iter().all(|p| stands(ctx, *p, "minecraft:bookshelf")))
 }
 
+/// The doorway's two cells.
+pub fn doorway(origin: [i32; 3]) -> [[i32; 3]; 2] {
+    let d = spot(origin, "door").expect("a door spot");
+    [d, [d[0], d[1] + 1, d[2]]]
+}
+
+/// The doorway shut with blocks for the night, from inside (a door the pathfinder opened and shut and
+/// opened again, four times, and went no way).
+pub async fn shut(ctx: &mut Ctx) -> SkillResult {
+    let Some(o) = origin(ctx) else { return Ok(()) };
+    for cell in doorway(o) {
+        if !solid(ctx, cell) {
+            blocks_for(ctx, 2).await?;
+            if let Some(block) = house_block(ctx) {
+                let _ = put_block_at(ctx, cell, &block).await;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The doorway opened again in the morning.
+pub async fn open_door(ctx: &mut Ctx) -> SkillResult {
+    let Some(o) = origin(ctx) else { return Ok(()) };
+    for cell in doorway(o).into_iter().rev() {
+        if solid(ctx, cell) && !ctx.bot.block_name(cell).is_some_and(|b| b.ends_with("door")) {
+            reach(ctx, cell).await?;
+            let _ = dig(ctx, cell).await;
+        }
+    }
+    Ok(())
+}
+
 /// The door hung in the living room's doorway.
 pub async fn hang_door(ctx: &mut Ctx) -> SkillResult {
     let Some(origin) = origin(ctx) else { return Err(SkillError::NotFound("no home".into())) };
@@ -825,12 +848,6 @@ pub async fn base_kit(ctx: &mut Ctx, level: &str) -> SkillResult {
     ctx.bot.client().command(&format!("tp @s {} {} {}", stand[0], stand[1], stand[2]));
     ctx.bot.client().command(&format!("spawnpoint @s {} {} {}", stand[0], stand[1], stand[2]));
     ctx.bot.wait_ticks(20).await?;
-    // A door, so the night's mobs stay out.
-    ctx.bot.client().command("give @s wooden_door");
-    ctx.bot.wait_ticks(5).await?;
-    if let Err(e) = hang_door(ctx).await {
-        ctx.say(&format!("kit: no door: {e}"));
-    }
     ctx.say(&format!("kit: a {level} base at {x0} {y0} {z0} ({} rooms)", rooms.len()));
     Ok(())
 }

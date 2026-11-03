@@ -106,7 +106,7 @@ pub static MILESTONES: [Milestone; 9] = [
                 |c| Box::pin(stone_mid(c)),
                 &[Stock { what: "#stone_tool_materials", low: 2 * STACK, high: 4 * STACK }, Stock { what: "#logs", low: 2 * STACK, high: 4 * STACK }],
             ),
-            phase("end", "the house lit, its door hung, the table and furnace in it", stone_end_done, |c| Box::pin(stone_end(c)), &[]),
+            phase("end", "the house lit, the table and furnace in it", stone_end_done, |c| Box::pin(stone_end(c)), &[]),
         ],
     },
     Milestone {
@@ -295,12 +295,6 @@ async fn stone_end(ctx: &mut Ctx) -> SkillResult {
     }
     base::light(ctx, Room::Living).await?;
     base::light(ctx, Room::Storage).await?;
-    // A door keeps the zombies out; without one the house still stands.
-    match base::hang_door(ctx).await {
-        Err(e) if e.fatal() => return Err(e),
-        Err(e) => ctx.say(&format!("no door: {e}")),
-        Ok(()) => {}
-    }
     Ok(())
 }
 
