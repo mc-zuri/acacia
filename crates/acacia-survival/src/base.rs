@@ -713,12 +713,15 @@ pub async fn place_at(ctx: &mut Ctx, item: &str, cell: [i32; 3], from: Option<[i
     // A bed only on the floor (it points the way the player looks); the rest on the floor, else on the
     // wall behind (a chest's upper half: the one under it would open, not take it).
     let mut tried: Vec<String> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
     let faces: &[Face] = if item.ends_with("bed") { &[Face::Up] } else { &[Face::Up, Face::North, Face::South, Face::West, Face::East] };
     for &face in faces {
         let against = face.adjacent(cell);
         let against = [2 * cell[0] - against[0], 2 * cell[1] - against[1], 2 * cell[2] - against[2]];
         let usable = ctx.bot.block_state(against).is_some_and(|s| !acacia_bot::interact::is_interactive(s));
         if !(solid(ctx, against) && usable && ctx.bot.sees_face(against, face)) {
+            let what = ctx.bot.block_name(against).map_or("?", short).to_owned();
+            skipped.push(format!("{face:?} {what}{}", if !solid(ctx, against) { " not solid" } else if !usable { " opens" } else { " unseen" }));
             continue;
         }
         match crate::ctx::bounded(ctx.bot.place_block(against, face)).await {
@@ -732,8 +735,23 @@ pub async fn place_at(ctx: &mut Ctx, item: &str, cell: [i32; 3], from: Option<[i
             Err(e) => tried.push(format!("{face:?}: {e}")),
         }
     }
+    // The building's own way last (hidden faces, other stands), not for a bed (its facing matters).
+    if !item.ends_with("bed") {
+        let _ = put_block(ctx, cell, &item).await;
+        if is_it(ctx) {
+            return Ok(());
+        }
+    }
     let f = ctx.feet();
-    Err(SkillError::Failed(format!("could not place {} at {cell:?} from {} {} {} ({})", short(&item), f[0], f[1], f[2], if tried.is_empty() { "no face seen".to_owned() } else { tried.join("; ") })))
+    let cell_now = ctx.bot.block_name(cell).map_or("?", short).to_owned();
+    Err(SkillError::Failed(format!(
+        "could not place {} at {cell:?} ({cell_now}) from {} {} {} ({})",
+        short(&item),
+        f[0],
+        f[1],
+        f[2],
+        if tried.is_empty() { format!("no face seen: {}", skipped.join(", ")) } else { tried.join("; ") }
+    )))
 }
 
 /// Whether the block an item makes stands in a cell.
