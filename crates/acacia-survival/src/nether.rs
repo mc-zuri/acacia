@@ -1013,19 +1013,24 @@ pub async fn cast_obsidian(ctx: &mut Ctx) -> SkillResult {
         .map(|(p, _)| p)
         .filter(|p| ctx.bot.block_state(*p).is_some_and(|s| s.properties.contains("liquid_depth=0")) && air(ctx, [p[0], p[1] + 1, p[2]]))
         .collect();
-    let Some(&pool) = lava.first() else {
+    if lava.is_empty() {
         // Lava lies deep: go down and look again next time.
         ctx.doing = "look for lava".into();
         let _ = ctx.walk(Goal::Y(-50)).await;
         return Err(SkillError::NotFound("no still lava with air over it in reach".into()));
+    }
+    // The nearest lava at the pool's edge: a solid block beside it with air over it, water poured onto
+    // which runs into the pool (one in the middle has lava all round, no shore).
+    let shore_of = |ctx: &Ctx, pool: [i32; 3]| {
+        [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]
+            .iter()
+            .map(|d| [pool[0] + d[0], pool[1], pool[2] + d[2]])
+            .find(|s| solid(ctx, *s) && air(ctx, [s[0], s[1] + 1, s[2]]))
     };
-    // A solid block beside the lava with air over it: water poured onto it runs into the pool.
-    let shore = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]
-        .iter()
-        .map(|d| [pool[0] + d[0], pool[1], pool[2] + d[2]])
-        .find(|s| solid(ctx, *s) && air(ctx, [s[0], s[1] + 1, s[2]]));
-    let Some(shore) = shore else {
-        ctx.avoid_for(pool, 12_000);
+    let Some((pool, shore)) = lava.iter().find_map(|p| shore_of(ctx, *p).map(|s| (*p, s))) else {
+        for p in lava.iter().take(16) {
+            ctx.avoid_for(*p, 12_000);
+        }
         return Err(SkillError::Failed("no shore beside the lava to pour from".into()));
     };
     ctx.doing = format!("cast obsidian at {} {} {}", pool[0], pool[1], pool[2]);
