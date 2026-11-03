@@ -1073,9 +1073,15 @@ pub async fn hunt(ctx: &mut Ctx, mobs: &[&str], item: &str, n: u32) -> SkillResu
             explored += 1;
             let what = mobs.iter().map(|m| short(m)).collect::<Vec<_>>().join(" or ");
             let mobs_owned: Vec<String> = mobs.iter().map(|m| (*m).to_owned()).collect();
+            // (Of the wool's colour too: a black sheep in sight is no white wool, and with it counted as
+            // found every leg ended at once, twenty-four in as many ticks.)
             let seen = move |ctx: &Ctx| {
                 let me = ctx.me();
-                ctx.bot.state().entities.nearest(&me, |e| mobs_owned.iter().any(|m| *m == e.kind) && e.distance_sq(&me) < 80.0 * 80.0).is_some()
+                ctx.bot
+                    .state()
+                    .entities
+                    .nearest(&me, |e| mobs_owned.iter().any(|m| *m == e.kind) && e.distance_sq(&me) < 80.0 * 80.0 && colour.is_none_or(|c| e.metadata.color() == c))
+                    .is_some()
             };
             crate::nether::search_leg(ctx, &what, seen).await?;
             continue;
