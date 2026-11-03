@@ -74,6 +74,7 @@ impl Run {
         }
         let no_zombies = !kept_out.is_empty();
         let mut zombies_at = 0u64;
+        let mut kill_checked = false;
         // Kept phases lost and being had again.
         let mut reopened: Vec<String> = Vec::new();
         let (mut harvest_at, mut breed_at) = (0u64, 0u64);
@@ -168,8 +169,17 @@ impl Run {
             }
             if no_zombies && ctx.tick() >= zombies_at {
                 zombies_at = ctx.tick() + 40;
+                let count = |ctx: &Ctx| ctx.bot.state().entities.iter().filter(|e| kept_out.iter().any(|k| short(&e.kind) == k)).count();
+                let before = count(ctx);
                 for kind in &kept_out {
                     ctx.bot.client().command(&format!("kill @e[type={kind}]"));
+                }
+                // Whether the kill took (once, when there were some): the log says so.
+                if before > 0 && !kill_checked {
+                    kill_checked = true;
+                    let _ = ctx.wait(5).await;
+                    let after = count(ctx);
+                    ctx.say(&format!("kept out: {before} in sight before the kill, {after} after"));
                 }
             }
             if let Some(every) = chaos
