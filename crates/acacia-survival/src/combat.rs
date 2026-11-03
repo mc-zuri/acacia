@@ -97,7 +97,31 @@ fn incoming_arrow(ctx: &Ctx) -> Option<[f32; 2]> {
 /// Whether a draw of the bow is to be given up: an arrow coming, a melee mob within four, a creeper
 /// within six.
 pub fn draw_threatened(ctx: &Ctx) -> bool {
-    incoming_arrow(ctx).is_some() || foes(ctx).iter().any(|f| (f.creeper() && f.dist < 6.0) || (!f.shooter() && !f.creeper() && f.dist < 4.0))
+    let y = ctx.me().y;
+    // (Not one two and more below, up a pillar: it cannot come at the player.)
+    incoming_arrow(ctx).is_some() || foes(ctx).iter().any(|f| (f.creeper() && f.dist < 6.0 && f.fuse) || (f.creeper() && f.dist < 6.0 && y - f.at[1] < 2.0) || (!f.shooter() && !f.creeper() && f.dist < 4.0 && y - f.at[1] < 2.0))
+}
+
+/// A shot at a mob with nothing in the way: no block (the bow's own test) and no other mob within a body's
+/// width of the line from the eye (an arrow at a creeper took the zombie in front of it).
+pub fn clear_line(ctx: &Ctx, target: u64) -> bool {
+    if !crate::nether::clear_shot(ctx, target) {
+        return false;
+    }
+    let Some(t) = ctx.entity(target) else { return false };
+    let eye = ctx.bot.eye_position();
+    let (tx, ty, tz) = (t.position.x, t.position.y + 0.9, t.position.z);
+    let (lx, ly, lz) = (tx - eye[0], ty - eye[1], tz - eye[2]);
+    let len2 = (lx * lx + ly * ly + lz * lz).max(0.01);
+    !ctx.bot.state().entities.iter().filter(|e| e.runtime_id != target && is_hostile(&e.kind)).any(|e| {
+        let (px, py, pz) = (e.position.x - eye[0], e.position.y + 0.9 - eye[1], e.position.z - eye[2]);
+        let k = (px * lx + py * ly + pz * lz) / len2;
+        if !(0.0..1.0).contains(&k) {
+            return false;
+        }
+        let (cx, cy, cz) = (px - k * lx, py - k * ly, pz - k * lz);
+        cx * cx + cy * cy + cz * cz < 0.9 * 0.9
+    })
 }
 
 /// Degrees of yaw facing from the player along (x, z) (0 faces +z, 90 faces -x).
@@ -143,6 +167,9 @@ pub struct Brawl {
     creeper_backing: u32,
     /// Tries at mending each fort cell.
     mend_tries: std::collections::HashMap<[i32; 3], u32>,
+    /// Up a pillar (`ACACIA_COMBAT_PILLAR`): the height of its top.
+    pillar: Option<i32>,
+    no_pillar: bool,
     /// Without a shield: walled in where it stands (the cell), and since when none was near.
     walled: Option<([i32; 3], u64)>,
     /// With a shield in the walls: out once the mobs that fight up close are gone (the shooters are met
@@ -179,9 +206,38 @@ impl Brawl {
             self.shielded = true;
             return self.tick_bare(ctx, &foes).await;
         }
-        // A creeper first, before any walls are put up (one by a wall blows it and the player with it).
+        // Up a pillar against a crowd with a creeper in it (`ACACIA_COMBAT_PILLAR`): out of every melee mob's
+        // reach, the bow on them from above.
+        if std::env::var("ACACIA_COMBAT_PILLAR").is_ok() {
+            if let Some(top) = self.pillar {
+                if ctx.feet()[1] >= top {
+                    return self.tick_pillar(ctx, &foes).await;
+                }
+                self.pillar = None;
+            }
+            let crowd_with_creeper = foes.iter().filter(|f| f.dist < 16.0).count() >= 3 && foes.iter().any(|f| f.creeper() && f.dist < 16.0);
+            if !self.no_pillar && crowd_with_creeper && !foes.iter().any(|f| f.dist < 4.0) && crate::skills::building_block(ctx).is_some() {
+                self.doing = "pillar";
+                release(ctx);
+                let top = ctx.feet()[1] + 3;
+                match Box::pin(crate::skills::pillar_up(ctx, top)).await {
+                    Err(e) if e.fatal() => return Err(e),
+                    Err(_) => self.no_pillar = true,
+                    Ok(()) => self.pillar = Some(top),
+                }
+                return Ok(true);
+            }
+        }
+        // A creeper first, before any walls are put up (one by a wall blows it and the player with it) — unless
+        // it comes among the melee mobs: then the fort first, while it is still off, and the creeper met at the
+        // fort's opening.
         let in_fort = self.fort.is_some();
-        if self.creeper_step(ctx, &foes, in_fort).await?.is_some() {
+        let creeper_among = foes.iter().find(|f| f.creeper() && f.dist < 14.0).is_some_and(|c| {
+            let nearest_melee = foes.iter().filter(|f| !f.shooter() && !f.creeper()).map(|f| f.dist).fold(f32::MAX, f32::min);
+            c.dist + 4.0 > nearest_melee
+        });
+        let fort_first = !in_fort && !self.no_fort && creeper_among && !foes.iter().any(|f| f.dist < 4.0);
+        if !fort_first && self.creeper_step(ctx, &foes, in_fort).await?.is_some() {
             return Ok(true);
         }
         // Two or more: walled behind and at the sides first (they come only from the front then, where the
@@ -311,7 +367,7 @@ impl Brawl {
         }
         // The bow: for a shooter, a witch or a quiet creeper, with no melee mob within ten and no arrow coming.
         let bow = crate::planner::count(&ctx.bot, "bow") > 0 && crate::planner::count(&ctx.bot, "arrow") > 0;
-        let shot = foes.iter().filter(|f| f.creeper() && !f.fuse && f.dist > 6.0).chain(foes.iter().filter(|f| f.shooter())).find(|f| f.dist < 22.0 && crate::nether::clear_shot(ctx, f.id));
+        let shot = foes.iter().filter(|f| f.creeper() && !f.fuse && f.dist > 6.0).chain(foes.iter().filter(|f| f.shooter())).find(|f| f.dist < 22.0 && clear_line(ctx, f.id));
         if bow
             && arrow.is_none()
             && !melee.iter().any(|f| f.dist < 10.0)
@@ -343,6 +399,60 @@ impl Brawl {
         }
         self.doing = if m.go.is_some() { if uncovered.is_empty() { "advance" } else { "give way" } } else { "guard" };
         apply(ctx, m);
+        ctx.step().await?;
+        Ok(true)
+    }
+
+    /// One tick up the pillar: the shield to an arrow or a hissing creeper, a blow at what climbs up (a
+    /// spider), else the bow on the nearest in a clear line, else the shield to the nearest.
+    async fn tick_pillar(&mut self, ctx: &mut Ctx, foes: &[Foe]) -> SkillResult<bool> {
+        let me = ctx.me();
+        let look = |f: &Foe| {
+            let (dx, dz) = (f.at[0] - me.x, f.at[2] - me.z);
+            let n = (dx * dx + dz * dz).sqrt().max(0.1);
+            (yaw_to(dx, dz), (-(f.at[1] + 0.9 - me.y).atan2(n)).to_degrees())
+        };
+        if let Some([ax, az]) = incoming_arrow(ctx) {
+            self.doing = "pillar: arrow";
+            apply(ctx, Move { yaw: yaw_to(ax, az), shield: true, ..Move::default() });
+            ctx.step().await?;
+            return Ok(true);
+        }
+        if let Some(c) = foes.iter().find(|f| f.creeper() && f.fuse && f.dist < 8.0) {
+            self.doing = "pillar: creeper hissing";
+            let (yaw, pitch) = look(c);
+            apply(ctx, Move { yaw, pitch, shield: true, ..Move::default() });
+            ctx.step().await?;
+            return Ok(true);
+        }
+        if let Some(t) = foes.iter().find(|f| f.dist < STRIKE + 0.3 && (me.y - f.at[1]).abs() < 1.5)
+            && ctx.tick() >= self.last_blow + GUARD
+        {
+            self.doing = "pillar: strike";
+            let (yaw, pitch) = look(t);
+            apply(ctx, Move { yaw, pitch, ..Move::default() });
+            ctx.step().await?;
+            if ctx.bot.click_entity_aimed(t.id, true).is_ok() {
+                self.last_blow = ctx.tick();
+                self.blows += 1;
+            }
+            ctx.step().await?;
+            return Ok(true);
+        }
+        let bow = crate::planner::count(&ctx.bot, "bow") > 0 && crate::planner::count(&ctx.bot, "arrow") > 0;
+        // Creepers first, then what shoots, then the rest.
+        let order = foes.iter().filter(|f| f.creeper() && !f.fuse).chain(foes.iter().filter(|f| f.shooter())).chain(foes.iter().filter(|f| !f.creeper() && !f.shooter()));
+        let shot = order.filter(|f| f.dist < 22.0).find(|f| clear_line(ctx, f.id)).map(|f| f.id);
+        if bow && let Some(id) = shot {
+            release(ctx);
+            self.doing = "pillar: shoot";
+            Box::pin(crate::nether::shoot(ctx, id)).await?;
+            crate::skills::equip_best(ctx, "sword").await;
+            return Ok(true);
+        }
+        self.doing = "pillar: guard";
+        let (yaw, pitch) = look(&foes[0]);
+        apply(ctx, Move { yaw, pitch, shield: true, ..Move::default() });
         ctx.step().await?;
         Ok(true)
     }
@@ -396,7 +506,11 @@ impl Brawl {
         // Off: shot (no melee mob near to come while the bow is drawn).
         let bow = crate::planner::count(&ctx.bot, "bow") > 0 && crate::planner::count(&ctx.bot, "arrow") > 0;
         let melee_near = foes.iter().any(|f| !f.shooter() && !f.creeper() && f.dist < 6.0);
-        if bow && !c.fuse && c.dist > 4.0 && !melee_near && crate::nether::clear_shot(ctx, c.id) {
+        // Only one well ahead of the melee mobs (they come in while the bow is drawn otherwise); with them at
+        // its side it is met from the fort, its opening the one way in.
+        let nearest_melee = foes.iter().filter(|f| !f.shooter() && !f.creeper()).map(|f| f.dist).fold(f32::MAX, f32::min);
+        let ahead = c.dist + 4.0 <= nearest_melee;
+        if bow && !c.fuse && c.dist > 4.0 && !melee_near && (ahead || walled) && clear_line(ctx, c.id) {
             release(ctx);
             self.doing = "shoot creeper";
             let id = c.id;
