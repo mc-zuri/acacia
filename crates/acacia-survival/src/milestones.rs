@@ -475,6 +475,11 @@ fn bed_available(ctx: &Ctx) -> bool {
     if ctx.dimension() != crate::nether::OVERWORLD {
         return false;
     }
+    // With the house standing, a bed is looked for whatever is in sight: without one each death comes back
+    // at the world's spawn, out in the night, among the mobs that made it.
+    if base::built(ctx, Room::Living) {
+        return true;
+    }
     let me = ctx.me();
     skills::bed_item(ctx).is_some_and(|b| skills::owns(ctx, &b))
         || stock_count(ctx, "minecraft:white_wool") >= 3
