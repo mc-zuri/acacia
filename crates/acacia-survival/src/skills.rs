@@ -1152,9 +1152,18 @@ pub const HOME_NIGHTS: i32 = 96;
 
 /// The night at home: in through the door, into the bed when it takes a sleeper, until the morning; the
 /// bed not to be slept in (mobs near), the night waited out inside.
-async fn night_at_home(ctx: &mut Ctx, bed: Option<[i32; 3]>) -> SkillResult {
+async fn night_at_home(ctx: &mut Ctx, mut bed: Option<[i32; 3]>) -> SkillResult {
     ctx.doing = "home for the night".into();
     let origin = crate::base::origin(ctx).ok_or_else(|| SkillError::NotFound("no home".into()))?;
+    // A bed in the bag and none at home (made from a sheep killed for food, after the bed's goal had been
+    // put off): set down first, it slept on the floor beside one it carried, nights over.
+    if bed.is_none() && bed_item(ctx).is_some_and(|b| count(&ctx.bot, &b) > 0) {
+        match Box::pin(crate::base::place_home_bed(ctx)).await {
+            Err(e) if e.fatal() => return Err(e),
+            Err(e) => ctx.note_error(&e),
+            Ok(()) => bed = crate::base::home_bed(ctx),
+        }
+    }
     // By the bed, or (none yet) in the middle of the living room.
     let stand = bed.map_or([origin[0] + 3, origin[1], origin[2] + 4], |b| [b[0], b[1], b[2] - 1]);
     let mut opts = crate::ctx::walk_opts();
