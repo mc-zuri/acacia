@@ -144,7 +144,7 @@ async fn close(ctx: &mut Ctx) {
 }
 
 /// The bag slots to put away: (slot, role), what [`keep`] leaves in the bag, and of each tool kind the
-/// best (two pickaxes) kept.
+/// best kept.
 fn surplus(ctx: &Ctx) -> Vec<(u8, &'static str)> {
     let state = ctx.bot.state();
     let mut slots: Vec<(u8, String, u32)> = state
@@ -161,7 +161,8 @@ fn surplus(ctx: &Ctx) -> Vec<(u8, &'static str)> {
     let mut out = Vec::new();
     for (slot, name, count) in slots {
         let (key, budget) = match knowledge::tool(&name) {
-            Some((kind, _)) => (format!("tool:{kind}"), Some(if kind == "pickaxe" { 2 } else { 1 })),
+            // The best of each kind carried; the spares kept at home, where a death does not take them.
+            Some((kind, _)) => (format!("tool:{kind}"), Some(1)),
             None => {
                 let s = short(&name);
                 let key = if is_log(&name) {
