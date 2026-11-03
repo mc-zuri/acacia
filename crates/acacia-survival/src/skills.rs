@@ -174,7 +174,7 @@ pub async fn light_tunnel(ctx: &mut Ctx) -> SkillResult {
     }
     let f = ctx.feet();
     let sky = (2..=24).all(|dy| ctx.bot.block_state([f[0], f[1] + dy, f[2]]).is_none_or(|s| s.is_air() || s.boxes.is_empty()));
-    if sky || ctx.torches.iter().any(|t| dist2(*t, f) < 7 * 7) {
+    if sky || ctx.torches.iter().any(|t| dist2(*t, f) < 7 * 7) || ctx.memory.mine.as_ref().is_some_and(|m| crate::mine::lit(m, f)) {
         return Ok(());
     }
     if count(&ctx.bot, "minecraft:torch") == 0 {
@@ -184,8 +184,9 @@ pub async fn light_tunnel(ctx: &mut Ctx) -> SkillResult {
         match planner::obtain(ctx, "minecraft:torch", 8).await {
             Err(e) if e.fatal() => return Err(e),
             Err(e) => {
-                ctx.torch_retry_at = ctx.tick() + 6000;
-                ctx.say(&format!("no torches for now: {e}"));
+                // Refused (the recipe would not take what the bag has): not again at every step.
+                ctx.torch_retry_at = ctx.tick() + 2400;
+                ctx.note_error(&e);
                 return Ok(());
             }
             Ok(()) => {}
@@ -198,8 +199,18 @@ pub async fn light_tunnel(ctx: &mut Ctx) -> SkillResult {
     hold(ctx, "minecraft:torch").await?;
     if crate::ctx::bounded(ctx.bot.place_block(floor, Face::Up)).await.is_ok() {
         ctx.torches.push(f);
+        if let Some(m) = ctx.memory.mine.as_mut()
+            && m.dug.contains(&f)
+        {
+            m.torches.push(f);
+        }
     }
     Ok(())
+}
+
+/// Torches in the bag.
+pub fn count_torches(ctx: &Ctx) -> u32 {
+    count(&ctx.bot, "minecraft:torch")
 }
 
 /// Mines `n` of what a source drops.
@@ -209,6 +220,11 @@ pub async fn mine(ctx: &mut Ctx, source: &MineSource, n: u32) -> SkillResult {
 
 /// [`mine`] counting a wanted item (flint from gravel), not the block's own drop.
 pub async fn mine_for(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&str>) -> SkillResult {
+    // Under the ground only by the branch mine: its staircase and branches, every cell checked first (no
+    // walk through a cave to an ore, no block broken that opens on lava, water or a cave).
+    if crate::mine::underground(ctx, source) {
+        return crate::mine::branch_mine(ctx, source, n, want).await;
+    }
     let mut gained = 0;
     let mut explored = 0;
     let mut failures = 0;
@@ -1047,6 +1063,11 @@ pub fn bed_item(ctx: &Ctx) -> Option<String> {
 /// Sleeps the night through in its own bed (placed, slept in, taken back up in the morning), else
 /// digs two blocks down, closes the hole over the head and waits for the morning.
 pub async fn shelter(ctx: &mut Ctx) -> SkillResult {
+    // Down in the mine: out by its staircase first (a walk home from there would dig its own way up).
+    match crate::mine::leave(ctx).await {
+        Err(e) if matches!(e, SkillError::Died | SkillError::Disconnected) => return Err(e),
+        _ => {}
+    }
     ctx.sheltering = true;
     // Home near: the night in its bed (or, the bed not to be slept in, inside the house).
     if crate::base::built(ctx, crate::base::Room::Living) && crate::base::near_home(ctx, HOME_NIGHTS) {
@@ -1270,7 +1291,18 @@ pub async fn craft(ctx: &mut Ctx, item: &str, n: u32, table: bool) -> SkillResul
     } else {
         None
     };
-    match crate::ctx::bounded(ctx.bot.craft(&item, n, at)).await {
+    let first = crate::ctx::bounded(ctx.bot.craft(&item, n, at)).await;
+    // Refused by the recipe book (a request the server turned down, a slot it found empty): laid out by
+    // hand in the grid once more.
+    let first = match first {
+        Err(e) if !e.to_string().contains("missing ingredients") && !matches!(e, acacia_bot::ActionError::Disconnected) => {
+            tracing::debug!(%e, "recipe-book craft refused; by hand");
+            ctx.wait(2).await?;
+            crate::ctx::bounded(ctx.bot.craft_with(&item, n, at, acacia_bot::workstation::CraftMode::Grid)).await
+        }
+        r => r,
+    };
+    match first {
         Ok(_) => Ok(()),
         Err(e) => {
             // The table given up on a while only when it was the table (out of reach, gone); short of an
