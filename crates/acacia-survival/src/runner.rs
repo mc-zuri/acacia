@@ -415,6 +415,9 @@ async fn recover(ctx: &mut Ctx) -> bool {
     let far = crate::scan::dist2(spawn, at) as f64;
     let skip = if dimension != ctx.dimension() {
         Some("another dimension")
+    } else if ctx.dimension() == crate::nether::OVERWORLD && ctx.is_night() && !ctx.armored() {
+        // Out in the night for them is the next death (twice from its bed to the spot, shot each time).
+        Some("night: the player stays in")
     } else if lava {
         Some("lava burnt the drops")
     } else if at[1] < -64 {
