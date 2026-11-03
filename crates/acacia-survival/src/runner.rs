@@ -446,7 +446,20 @@ async fn recover(ctx: &mut Ctx) -> bool {
             ctx.sheltering = false;
             let _ = skills::dig_down(ctx, top - 4).await;
         } else {
-            ctx.say("respawned among the mobs: into the ground until they are gone");
+            // Away from them first (the spawn is where they wait): a hole dug among them is a grave.
+            let me = ctx.me();
+            let near: Vec<[f32; 3]> = ctx.bot.state().entities.iter().filter(|e| is_hostile(&e.kind) && e.distance_sq(&me) < 12.0 * 12.0).map(|e| {
+                let f = e.feet();
+                [f.x, f.y, f.z]
+            }).collect();
+            if !near.is_empty() {
+                let n = near.len() as f32;
+                let c = near.iter().fold([0.0f32; 3], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n, a[2] + p[2] / n]);
+                let mut opts = crate::ctx::walk_opts();
+                opts.give_up_ticks = Some(300);
+                let _ = ctx.walk_with(Goal::Away([c[0] as i32, c[1] as i32, c[2] as i32], 24.0), opts).await;
+            }
+            ctx.say("respawned among the mobs: away from them and into the ground until they are gone");
             match skills::hole_until(ctx, "dug in after a death", done, 600).await {
                 Err(SkillError::Disconnected) => return false,
                 _ => {}
