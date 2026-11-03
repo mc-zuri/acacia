@@ -233,7 +233,9 @@ pub fn rung(level: &Level, k: i32) -> Vec<[i32; 3]> {
 impl Kind {
     fn of(ctx: &Ctx, p: [i32; 3]) -> Kind {
         let Some(s) = ctx.bot.block_state(p) else { return Kind::Unknown };
-        if s.is_liquid() || s.name.contains("water") || s.name.contains("lava") {
+        // Magma and fire burn what stands by them (it stood on magma in a stair and burned, twice): as a
+        // liquid is, never broken beside nor walked on.
+        if s.is_liquid() || s.name.contains("water") || s.name.contains("lava") || s.name.contains("magma") || s.name.ends_with(":fire") {
             return Kind::Liquid;
         }
         if s.is_air() || s.boxes.is_empty() {
