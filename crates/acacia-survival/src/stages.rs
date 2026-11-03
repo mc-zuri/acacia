@@ -129,15 +129,18 @@ mod tests {
 
 /// The enchanted gear a kit's `@gear <tier>` gives: each piece put in a hotbar slot of its own, that
 /// slot selected (`/enchant` takes the item in hand), enchanted with the best a slot takes, and armor put
-/// on. Iron armor goes with golden boots (piglins leave a player in gold alone); diamond with diamond.
+/// on. Both tiers go with golden boots (piglins leave a player in gold alone).
 pub fn best_gear(tier: &str) -> Vec<String> {
     const ARMOR: &[&str] = &["protection 4", "unbreaking 3", "mending 1"];
     let pieces: [(&str, &str, &[&str]); 4] = if tier == "diamond" {
         [
-            ("carved_pumpkin", "head", &[]),
+            // A helmet, not the pumpkin: in the nether an enderman has to be stared at to come for its
+            // pearl (the dragon's kit puts the pumpkin on over it). Golden boots: piglins leave a player in
+            // gold alone.
+            ("diamond_helmet", "head", &["respiration 3", "aqua_affinity 1"]),
             ("diamond_chestplate", "chest", &[]),
             ("diamond_leggings", "legs", &[]),
-            ("diamond_boots", "feet", &["feather_falling 4", "depth_strider 3"]),
+            ("golden_boots", "feet", &["feather_falling 4", "depth_strider 3"]),
         ]
     } else {
         [

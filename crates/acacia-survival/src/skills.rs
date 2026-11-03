@@ -1183,6 +1183,20 @@ pub async fn hunt(ctx: &mut Ctx, mobs: &[&str], item: &str, n: u32) -> SkillResu
             Err(e) if e.fatal() => return Err(e),
             _ => {}
         }
+        // An enderman out of reach (over lava, up a ledge): stared at, it comes for the player (its look
+        // is what angers it, without a pumpkin worn), and is fought where it comes.
+        if mobs.contains(&"minecraft:enderman") && ctx.entity(target).is_some_and(|e| e.distance_sq(&ctx.me()) > 4.0 * 4.0) {
+            ctx.doing = "stare down an enderman".into();
+            for _ in 0..60 {
+                let Some(e) = ctx.entity(target) else { break };
+                if e.distance_sq(&ctx.me()) < 3.0 * 3.0 {
+                    break;
+                }
+                let head = [e.position.x, e.position.y + 2.55, e.position.z];
+                let _ = crate::ctx::bounded(ctx.bot.look_at(head)).await;
+                ctx.step().await?;
+            }
+        }
         let last = ctx.entity(target).map(|e| e.feet());
         ctx.fight(target).await?;
         if ctx.entity(target).is_none() {
