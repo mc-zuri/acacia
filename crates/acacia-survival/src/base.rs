@@ -597,6 +597,7 @@ pub async fn place_at(ctx: &mut Ctx, item: &str, cell: [i32; 3], from: Option<[i
     hold(ctx, &item).await?;
     // A bed only on the floor (it points the way the player looks); the rest on the floor, else on the
     // wall behind (a chest's upper half: the one under it would open, not take it).
+    let mut tried: Vec<String> = Vec::new();
     let faces: &[Face] = if item.ends_with("bed") { &[Face::Up] } else { &[Face::Up, Face::North, Face::South, Face::West, Face::East] };
     for &face in faces {
         let against = face.adjacent(cell);
@@ -605,14 +606,19 @@ pub async fn place_at(ctx: &mut Ctx, item: &str, cell: [i32; 3], from: Option<[i
         if !(solid(ctx, against) && usable && ctx.bot.sees_face(against, face)) {
             continue;
         }
-        if crate::ctx::bounded(ctx.bot.place_block(against, face)).await.is_ok() {
-            ctx.wait(2).await?;
-            if is_it(ctx) {
-                return Ok(());
+        match crate::ctx::bounded(ctx.bot.place_block(against, face)).await {
+            Ok(()) => {
+                ctx.wait(2).await?;
+                if is_it(ctx) {
+                    return Ok(());
+                }
+                tried.push(format!("{face:?}: placed, now {}", ctx.bot.block_name(cell).map_or("?", short)));
             }
+            Err(e) => tried.push(format!("{face:?}: {e}")),
         }
     }
-    Err(SkillError::Failed(format!("could not place {} at {cell:?}", short(&item))))
+    let f = ctx.feet();
+    Err(SkillError::Failed(format!("could not place {} at {cell:?} from {} {} {} ({})", short(&item), f[0], f[1], f[2], if tried.is_empty() { "no face seen".to_owned() } else { tried.join("; ") })))
 }
 
 /// Whether the block an item makes stands in a cell.
@@ -678,7 +684,13 @@ pub async fn place_chests(ctx: &mut Ctx, room: Room) -> SkillResult {
             crate::planner::obtain(ctx, "minecraft:chest", 2).await?;
         }
         place_at(ctx, "minecraft:chest", a, Some(stand)).await?;
-        place_at(ctx, "minecraft:chest", b, Some(stand)).await?;
+        // The second half refused: a single chest is still storage.
+        if let Err(e) = place_at(ctx, "minecraft:chest", b, Some(stand)).await {
+            if e.fatal() {
+                return Err(e);
+            }
+            ctx.say(&format!("a single chest at {} {} {}: {e}", a[0], a[1], a[2]));
+        }
         let role = if room == Room::Living { "wood" } else { ROLES[i % ROLES.len()] };
         ctx.memory.base.as_mut().expect("a base").chests.push(Chest { at: a, role: role.to_owned(), contents: Vec::new(), slots_used: 0 });
         ctx.say(&format!("a {role} chest at {} {} {}", a[0], a[1], a[2]));
