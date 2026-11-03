@@ -174,7 +174,7 @@ pub async fn light_tunnel(ctx: &mut Ctx) -> SkillResult {
     }
     let f = ctx.feet();
     let sky = (2..=24).all(|dy| ctx.bot.block_state([f[0], f[1] + dy, f[2]]).is_none_or(|s| s.is_air() || s.boxes.is_empty()));
-    if sky || ctx.torches.iter().any(|t| dist2(*t, f) < 7 * 7) {
+    if sky || ctx.torches.iter().any(|t| dist2(*t, f) < 7 * 7) || ctx.memory.mine.as_ref().is_some_and(|m| crate::mine::lit(m, f)) {
         return Ok(());
     }
     if count(&ctx.bot, "minecraft:torch") == 0 {
@@ -202,8 +202,18 @@ pub async fn light_tunnel(ctx: &mut Ctx) -> SkillResult {
     hold(ctx, "minecraft:torch").await?;
     if crate::ctx::bounded(ctx.bot.place_block(floor, Face::Up)).await.is_ok() {
         ctx.torches.push(f);
+        if let Some(m) = ctx.memory.mine.as_mut()
+            && m.dug.contains(&f)
+        {
+            m.torches.push(f);
+        }
     }
     Ok(())
+}
+
+/// Torches in the bag.
+pub fn count_torches(ctx: &Ctx) -> u32 {
+    count(&ctx.bot, "minecraft:torch")
 }
 
 /// Mines `n` of what a source drops.

@@ -69,6 +69,15 @@ pub struct Mine {
     /// Staircases given up (blocked all round): a new one is begun elsewhere.
     #[serde(default)]
     pub restarts: u32,
+    /// Torches set down in it (the dark of a tunnel spawns mobs: one came up the staircase and killed the
+    /// player twice there).
+    #[serde(default)]
+    pub torches: Vec<[i32; 3]>,
+}
+
+/// Whether a cell of the mine has a torch near.
+pub fn lit(mine: &Mine, p: [i32; 3]) -> bool {
+    mine.torches.iter().any(|t| crate::scan::dist2(*t, p) < 6 * 6)
 }
 
 /// What a block is to the safety rule.
@@ -362,8 +371,14 @@ async fn descend(ctx: &mut Ctx, y: i32, source: &MineSource, tally: &mut Tally) 
         let m = ctx.memory.mine.as_ref().expect("a mine");
         (m.stairs.clone(), m.dir)
     };
-    // Down what is dug.
+    // Down what is dug, a torch set where a stretch of it is dark.
     let target = stairs.iter().copied().find(|s| s[1] <= y).unwrap_or(*stairs.last().expect("an entrance"));
+    for s in stairs.iter().copied().take_while(|s| *s != target) {
+        if ctx.memory.mine.as_ref().is_some_and(|m| !lit(m, s)) && skills::count_torches(ctx) > 0 {
+            go(ctx, s).await?;
+            light_tunnel(ctx).await?;
+        }
+    }
     go(ctx, target).await?;
     let mut bottom = target;
     while bottom[1] > y.max(FLOOR) {
@@ -435,6 +450,14 @@ async fn mine_levels(ctx: &mut Ctx, source: &MineSource, n: u32, want: Option<&s
         mine.dug.insert(up(at, 1));
         ctx.say(&format!("mine: a staircase begun at {} {} {}", at[0], at[1], at[2]));
         ctx.memory.mine = Some(mine);
+    }
+    // Torches to light it with (coal from the storage, made into them).
+    if skills::count_torches(ctx) < 8 {
+        match crate::planner::obtain(ctx, "minecraft:torch", 16).await {
+            Err(e) if e.fatal() => return Err(e),
+            Err(e) => ctx.say(&format!("mine: no torches ({e}); in the dark")),
+            Ok(()) => {}
+        }
     }
     let want = want.map(crate::knowledge::id);
     let mut tally = Tally { start: want.iter().map(|w| (w.clone(), count(&ctx.bot, w))).collect(), want };
