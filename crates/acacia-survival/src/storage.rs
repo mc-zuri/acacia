@@ -95,6 +95,10 @@ fn chest_for(ctx: &Ctx, role: &str) -> Option<usize> {
 
 /// A chest opened (walked up to first); its contents read into memory.
 async fn open(ctx: &mut Ctx, at: [i32; 3]) -> SkillResult {
+    // Far from home (gathering took it off): a trip home first, by legs.
+    if crate::scan::dist2(at, ctx.feet()) > 48 * 48 {
+        crate::skills::travel(ctx, at[0], at[2]).await?;
+    }
     for round in 0..2 {
         let eye = ctx.bot.eye_position();
         let d2 = (eye[0] - at[0] as f32 - 0.5).powi(2) + (eye[1] - at[1] as f32 - 0.5).powi(2) + (eye[2] - at[2] as f32 - 0.5).powi(2);
@@ -105,6 +109,12 @@ async fn open(ctx: &mut Ctx, at: [i32; 3]) -> SkillResult {
                 Err(e) if e.fatal() => return Err(e),
                 _ => {}
             }
+        }
+        if crate::scan::dist2(at, ctx.feet()) > 6 * 6 {
+            if round == 0 {
+                continue;
+            }
+            return Err(SkillError::NoPath(format!("not back at the chest at {at:?}")));
         }
         match crate::ctx::bounded(ctx.bot.open_container_at(at)).await {
             Ok(_) => {

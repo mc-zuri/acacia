@@ -94,6 +94,16 @@ impl Run {
                 unstick(ctx).await;
             }
             let _ = skills::reclaim_ui(ctx).await;
+            // In the water with a drowned near: out onto the land (it is not fought there).
+            if ctx.in_water() && ctx.alive().is_ok() && {
+                let me = ctx.me();
+                ctx.bot.state().entities.iter().any(|e| short(&e.kind) == "drowned" && e.distance_sq(&me) < 10.0 * 10.0)
+            } {
+                ctx.say("a drowned near in the water: out onto the land");
+                if let Err(SkillError::Disconnected) = skills::to_land(ctx).await {
+                    return Outcome::Disconnected;
+                }
+            }
             // Out of food and getting hungry (the food went at a death): more hunted first, whatever the
             // milestone; with none the player cannot heal, and walls up to heal for nothing.
             if ctx.dimension() == crate::nether::OVERWORLD
@@ -400,21 +410,56 @@ async fn recover(ctx: &mut Ctx) -> bool {
     let threatened = ctx.threat().is_some() || ctx.bot.state().entities.iter().any(|e| is_hostile(&e.kind) && e.distance_sq(&ctx.me()) < 16.0 * 16.0);
     // (Not in the house: its walls keep them out, and a hole in its floor would let them in.)
     if ctx.dimension() == crate::nether::OVERWORLD && (ctx.is_night() || threatened) && !crate::base::inside(ctx) {
-        ctx.say("respawned among the mobs: into the ground until they are gone");
+        // Up out of their reach on a pillar (zombies killed it in a hole as it dug, seven times in a
+        // night); a hole only when there are no blocks to pillar with.
         // Up by day once they are gone, or a while into the morning anyway (a mob that does not burn,
         // in the shade of a swamp, stood by the hole for a whole day).
         let done = |ctx: &Ctx| {
             !ctx.is_night() && ((1500..12_000).contains(&ctx.time_of_day()) || !ctx.bot.state().entities.iter().any(|e| is_hostile(&e.kind) && e.distance_sq(&ctx.me()) < 12.0 * 12.0))
         };
-        match skills::hole_until(ctx, "dug in after a death", done, 600).await {
-            Err(SkillError::Disconnected) => return false,
-            _ => {}
+        let top = ctx.feet()[1] + 4;
+        // A house near: run into it and shut the door (it respawns with an empty bag, nothing to pillar
+        // with, and a hole dug by hand among the zombies was its grave).
+        let home = crate::base::built(ctx, crate::base::Room::Living) && crate::base::near_home(ctx, 64);
+        let pillared = !home && skills::has_building_block(ctx) && skills::pillar_up(ctx, top).await.is_ok();
+        if home {
+            ctx.say("respawned among the mobs: into the house");
+            match skills::shelter(ctx).await {
+                Err(SkillError::Disconnected) => return false,
+                _ => {}
+            }
+        } else if pillared {
+            ctx.say("respawned among the mobs: up on a pillar until the morning");
+            ctx.sheltering = true;
+            let mut waited = 0;
+            while !done(ctx) && waited < 12_000 {
+                if let Some(target) = ctx.threat()
+                    && ctx.entity(target).is_some_and(|e| e.distance_sq(&ctx.me()) < 3.5 * 3.5)
+                {
+                    let _ = ctx.fight(target).await;
+                }
+                if ctx.wait(20).await.is_err() {
+                    break;
+                }
+                waited += 20;
+            }
+            ctx.sheltering = false;
+            let _ = skills::dig_down(ctx, top - 4).await;
+        } else {
+            ctx.say("respawned among the mobs: into the ground until they are gone");
+            match skills::hole_until(ctx, "dug in after a death", done, 600).await {
+                Err(SkillError::Disconnected) => return false,
+                _ => {}
+            }
         }
     }
     let spawn = ctx.feet();
     let far = crate::scan::dist2(spawn, at) as f64;
     let skip = if dimension != ctx.dimension() {
         Some("another dimension")
+    } else if ctx.dimension() == crate::nether::OVERWORLD && ctx.is_night() && !ctx.armored() {
+        // Out in the night for them is the next death (twice from its bed to the spot, shot each time).
+        Some("night: the player stays in")
     } else if lava {
         Some("lava burnt the drops")
     } else if at[1] < -64 {

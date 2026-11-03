@@ -188,8 +188,9 @@ pub fn cooked_of(item: &str) -> Option<String> {
 
 /// Mobs that attack the player.
 pub fn is_hostile(kind: &str) -> bool {
+    // (Bedrock's newer mobs keep a version on their name: `zombie_villager_v2`.)
     matches!(
-        short(kind),
+        short(kind).trim_end_matches("_v2"),
         "zombie" | "husk" | "drowned" | "zombie_villager" | "skeleton" | "stray" | "bogged" | "spider" | "cave_spider" | "creeper"
             | "witch" | "slime" | "phantom" | "pillager" | "vindicator" | "silverfish" | "blaze" | "wither_skeleton" | "magma_cube"
             | "ghast" | "hoglin" | "piglin_brute" | "zoglin" | "endermite" | "guardian" | "breeze" | "shulker" | "ravager" | "evoker"
@@ -233,6 +234,12 @@ pub fn armor(name: &str) -> Option<(usize, Tier)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_versioned_mob_name_is_still_hostile() {
+        assert!(is_hostile("minecraft:zombie_villager_v2"));
+        assert!(!is_hostile("minecraft:villager_v2"));
+    }
 
     #[test]
     fn tools_and_tiers() {
