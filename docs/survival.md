@@ -57,9 +57,28 @@ milestone was reached at; the exit code is 0 only if every session reached its m
 
 ## Milestones and stages
 
-`wood → stone → food → bed → iron → diamonds → nether → eyes → end`. Each has a done check (the bag,
-worn armor, what the run remembers) and its work; the planner gets items from the bag, mining, the
-furnace, the server's recipes or hunting, and plans again after every step.
+`wood → stone → food → bed → iron → diamonds → nether → eyes → end`. Each is a row of phases (early,
+mid, end), each with a done check (the bag, the storage, worn armor, what the run remembers), its work
+and the stock it leaves; the planner gets items from the storage, the bag, mining, the furnace, the
+server's recipes or hunting, and plans again after every step.
+
+| milestone | early | mid | end |
+| --- | --- | --- | --- |
+| `wood` | 10 logs | 3 wooden pickaxes and axes, a table, 32 logs | home founded, the living room built, 2 stacks of logs in its chest |
+| `stone` | stone tools, a furnace | the storage room, 2 to 4 stacks of stone and of logs in it, spare pickaxes | the house lit, its door, table and furnace |
+| `food` | 40 food points | a wheat field (optional: once there is water) | |
+| `bed` | a bed, at home once the house stands (optional) | | |
+| `iron` | iron tools, armor, shield, bucket | a spare pickaxe, shears, ingots and coal | |
+| `diamonds` | diamond pickaxe and sword | obsidian, diamonds and lapis for the table | the enchanting room: its table, 15 bookshelves, the gear enchanted |
+
+A phase reached stays reached, and what it stocks is kept between its low and high marks: under the low
+mark it is gathered up to the high one before the next work. An optional phase never holds progress
+up; one that is lost (the bed) is had again.
+
+The home base is a house of three rooms in a row near the spawn (living, storage with eight double
+chests by kind, enchanting), a wheat field south of it. The bag's surplus is put away there; after a
+death the player respawns in its bed and takes what the storage keeps (the best tools, armor, food,
+blocks) before going on, so a death or a broken tool costs a walk home, not the milestones again.
 
 A stage starts part way, with the kit the milestones before it would have left (given by commands:
 the player is an operator) and those milestones counted as reached:
@@ -68,9 +87,9 @@ the player is an operator) and those milestones counted as reached:
 | --- | --- | --- |
 | `fresh` | nothing | `iron` |
 | `stone` | wooden tools, logs | `iron` |
-| `iron` | stone tools, 5 stacks of logs, coal, food, a bed | `diamonds` |
-| `diamonds` | iron gear, 5 stacks of iron, coal, food, a bed | `diamonds` |
-| `nether` | diamond tools, iron armor, bow, food, blocks, obsidian, flint and steel | `nether` |
+| `iron` | stone tools, 5 stacks of logs, coal, food, a bed; a base with storage | `diamonds` |
+| `diamonds` | iron gear, 5 stacks of iron, coal, food, a bed; a base with storage | `diamonds` |
+| `nether` | diamond tools, iron armor, bow, food, blocks, obsidian, flint and steel; a full base | `nether` |
 | `eyes` | as `nether`, plus 8 blaze rods and 16 pearls | `eyes` |
 | `dragon` | as `nether`, in the End | `end` |
 | `full` | nothing | `end` |

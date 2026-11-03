@@ -881,7 +881,7 @@ impl Ctx {
     }
 
     pub fn avoided(&self, p: [i32; 3]) -> bool {
-        self.avoid.get(&p).is_some_and(|until| *until > self.tick())
+        self.avoid.get(&p).is_some_and(|until| *until > self.tick()) || (self.dimension() == 0 && crate::base::part_of_base(self, p))
     }
 
     pub fn avoid_for(&mut self, p: [i32; 3], ticks: u64) {

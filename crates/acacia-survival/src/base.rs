@@ -264,6 +264,17 @@ pub fn inside(ctx: &Ctx) -> bool {
     ctx.dimension() == crate::nether::OVERWORLD && f[1] == o[1] && (o[0] + 1..o[0] + LENGTH - 1).contains(&f[0]) && (o[2] + 1..o[2] + WIDTH - 1).contains(&f[2])
 }
 
+/// Whether a block is of the base (its house, with a block round it, and its field): never mined.
+pub fn part_of_base(ctx: &Ctx, p: [i32; 3]) -> bool {
+    let Some(o) = origin(ctx) else { return false };
+    let house = (o[0] - 1..=o[0] + LENGTH).contains(&p[0]) && (o[1] - 2..=o[1] + HEIGHT + 1).contains(&p[1]) && (o[2] - 1..=o[2] + WIDTH).contains(&p[2]);
+    let field = ctx.memory.base.as_ref().is_some_and(|b| b.farm.is_some())
+        && (o[0] - 1..=o[0] + crate::farm::FIELD).contains(&p[0])
+        && (o[1] - 3..=o[1] + 1).contains(&p[1])
+        && (o[2] + WIDTH..=o[2] + WIDTH + crate::farm::FIELD + 1).contains(&p[2]);
+    house || field
+}
+
 /// Whether a room is built.
 pub fn built(ctx: &Ctx, room: Room) -> bool {
     ctx.memory.base.as_ref().is_some_and(|b| b.has(room.id()))
