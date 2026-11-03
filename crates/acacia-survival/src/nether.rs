@@ -220,9 +220,19 @@ pub async fn through(ctx: &mut Ctx, cell: [i32; 3], to: i32) -> SkillResult {
             ctx.say(&format!("through the portal: {} → {} at {} {} {}", crate::ctx::dimension_name(from), crate::ctx::dimension_name(to), here[0], here[1], here[2]));
             return Ok(());
         }
-        // Stand still in it.
+        // Stand still in it; out of it (the walk stopped beside the frame, a push), back in.
         if let Some(c) = ctx.bot.controls() {
             c.forward = 0.0;
+        }
+        if ctx.tick() % 40 == 0 {
+            let f = ctx.feet();
+            let in_portal = [f, [f[0], f[1] + 1, f[2]]].iter().any(|p| ctx.bot.block_name(*p).is_some_and(|b| short(b) == "portal"));
+            if !in_portal && ctx.dimension() == from {
+                let mut opts = crate::ctx::walk_opts();
+                opts.tolerance = 0.1;
+                opts.give_up_ticks = Some(100);
+                let _ = ctx.walk_with(Goal::Block(cell), opts).await;
+            }
         }
         ctx.bot.wait_ticks(1).await?;
         ctx.housekeeping();
