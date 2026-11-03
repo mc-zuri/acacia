@@ -751,16 +751,18 @@ impl Ctx {
                 crate::skills::equip_best(self, "sword").await;
                 continue;
             }
-            // A creeper is not met with a sword: shot from afar, else left behind.
-            if kind == "creeper" {
+            // A creeper is not met with a sword: shot from afar, else left behind. Nor a witch (its
+            // harming potions from range, its own healing: nine deaths at one witch's hut by the spawn).
+            if kind == "creeper" || kind == "witch" {
                 let me = self.me();
                 let far = e.distance_sq(&me) > 5.0 * 5.0;
                 if far && crate::planner::count(&self.bot, "bow") > 0 && crate::planner::count(&self.bot, "arrow") > 0 && crate::nether::clear_shot(self, target) {
                     crate::nether::shoot(self, target).await?;
                     continue;
                 }
-                self.log.collapsed(tick, "creeper", "reflex creeper (back away)");
-                let mut nav = Navigator::new(Goal::Away([pos.x as i32, pos.y as i32, pos.z as i32], 10.0), walk_opts());
+                self.log.collapsed(tick, &kind, &format!("reflex {kind} (back away)"));
+                let away = if kind == "witch" { 24.0 } else { 10.0 };
+                let mut nav = Navigator::new(Goal::Away([pos.x as i32, pos.y as i32, pos.z as i32], away), walk_opts());
                 for _ in 0..80 {
                     match nav.tick(&mut self.bot).await {
                         Ok(NavStatus::Arrived) | Err(_) => break,
