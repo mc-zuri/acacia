@@ -792,7 +792,9 @@ pub async fn place_near(ctx: &mut Ctx, item: &str) -> SkillResult<[i32; 3]> {
                         let against = face.adjacent(cell);
                         let against = [2 * cell[0] - against[0], 2 * cell[1] - against[1], 2 * cell[2] - against[2]];
                         let usable = ctx.bot.block_state(against).is_some_and(|s| !acacia_bot::interact::is_interactive(s));
-                        if solid(ctx, against) && usable {
+                        // A face the eye sees only (the server takes no click on a hidden one: 33 cells, all
+                        // the first 16 a block's underside or back, and "no room").
+                        if solid(ctx, against) && usable && ctx.bot.sees_face(against, face) {
                             cells.push((cell, against, face));
                         }
                     }
