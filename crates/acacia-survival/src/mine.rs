@@ -868,6 +868,18 @@ pub async fn leave(ctx: &mut Ctx) -> SkillResult {
         return Ok(());
     }
     let has_below = m.stairs.len() > 3;
+    // At its top already (beside the entrance, at its height): out, shut behind if it is not (the walk up
+    // a staircase from its top stood 5000 ticks there).
+    let (top, f) = (m.stairs[0], ctx.feet());
+    if (f[0] - top[0]).abs() <= 2 && (f[2] - top[2]).abs() <= 2 && f[1] >= top[1] - 1 {
+        if has_below && !m.sealed {
+            let was = std::mem::replace(&mut ctx.sheltering, true);
+            let r = seal(ctx).await;
+            ctx.sheltering = was;
+            return r;
+        }
+        return Ok(());
+    }
     ctx.doing = "out of the mine by the staircase".into();
     // The night's rule (stop where you are) not for this walk: it is the way to shelter.
     let was = std::mem::replace(&mut ctx.sheltering, true);
